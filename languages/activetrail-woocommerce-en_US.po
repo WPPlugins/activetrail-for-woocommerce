@@ -1,0 +1,1035 @@
+# English translation for ActiveTrail for WooCommerce
+# Copyright (C) 2025 ActiveTrail for WooCommerce
+# This file is distributed under the same license as the ActiveTrail for WooCommerce package.
+msgid ""
+msgstr ""
+"Project-Id-Version: ActiveTrail for WooCommerce 1.0.0\n"
+"Report-Msgid-Bugs-To: https://github.com/ormalka/activetrail-woocommerce\n"
+"POT-Creation-Date: 2025-01-03 12:40+0000\n"
+"PO-Revision-Date: 2025-01-03 12:47+0000\n"
+"Last-Translator: ActiveTrail Team\n"
+"Language-Team: English\n"
+"Language: en_US\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+"X-Generator: Manual\n"
+
+msgid "ActiveTrail for WooCommerce requires WooCommerce to be installed and active."
+msgstr "ActiveTrail for WooCommerce requires WooCommerce to be installed and active."
+
+msgid "Every 5 Minutes"
+msgstr "Every 5 Minutes"
+
+msgid "Every 15 Minutes"
+msgstr "Every 15 Minutes"
+
+msgid "Plugin Activation Error"
+msgstr "Plugin Activation Error"
+
+msgid "I agree to receive marketing emails"
+msgstr "I agree to receive marketing emails"
+
+msgid "Settings"
+msgstr "Settings"
+
+msgid "ActiveTrail"
+msgstr "ActiveTrail"
+
+msgid "General Settings"
+msgstr "General Settings"
+
+msgid "Product Export"
+msgstr "Product Export"
+
+
+
+msgid "ActiveTrail Integration Settings"
+msgstr "ActiveTrail Integration Settings"
+
+msgid "Configure your ActiveTrail integration settings below."
+msgstr "Configure your ActiveTrail integration settings below."
+
+msgid "Language Settings"
+msgstr "Language Settings"
+
+msgid "Plugin Language"
+msgstr "Plugin Language"
+
+msgid "Select the language for the ActiveTrail plugin interface. After selecting your preferred language, click the blue \"Save Changes\" button at the bottom of the page. Then refresh your browser for the changes to take effect properly."
+msgstr "Select the language for the ActiveTrail plugin interface. After selecting your preferred language, click the blue \"Save Changes\" button at the bottom of the page. Then refresh your browser for the changes to take effect properly."
+
+msgid "API Configuration"
+msgstr "API Configuration"
+
+msgid "API Key"
+msgstr "API Key"
+
+msgid "Enter your ActiveTrail API key. You can find this in your ActiveTrail account settings."
+msgstr "Enter your ActiveTrail API key. You can find this in your ActiveTrail account settings."
+
+msgid "Group ID"
+msgstr "Group ID"
+
+msgid "Select the ActiveTrail group where customers will be added."
+msgstr "Select the ActiveTrail group where customers will be added."
+
+msgid "Store ID"
+msgstr "Store ID"
+
+msgid "Optional: Store identifier for multi-store setups in ActiveTrail."
+msgstr "Optional: Store identifier for multi-store setups in ActiveTrail."
+
+msgid "Order Synchronization"
+msgstr "Order Synchronization"
+
+msgid "Order Statuses to Sync"
+msgstr "Order Statuses to Sync"
+
+msgid "Synchronized Statuses"
+msgstr "Synchronized Statuses"
+
+msgid "Configure which order statuses should trigger synchronization with ActiveTrail. Custom statuses are automatically detected."
+msgstr "Configure which order statuses should trigger synchronization with ActiveTrail. Custom statuses are automatically detected."
+
+msgid "All order statuses are automatically synchronized with ActiveTrail. Custom statuses are automatically detected."
+msgstr "All order statuses are automatically synchronized with ActiveTrail. Custom statuses are automatically detected."
+
+msgid "Sync Without Consent"
+msgstr "Sync Without Consent"
+
+msgid "Sync customers even if they haven't given marketing consent"
+msgstr "Sync customers even if they haven't given marketing consent"
+
+msgid "Checkout Settings"
+msgstr "Checkout Settings"
+
+msgid "Enable Consent Checkbox"
+msgstr "Enable Consent Checkbox"
+
+msgid "Add a marketing consent checkbox to the checkout form"
+msgstr "Add a marketing consent checkbox to the checkout form"
+
+msgid "Consent Text"
+msgstr "Consent Text"
+
+msgid "Text displayed next to the consent checkbox."
+msgstr "Text displayed next to the consent checkbox."
+
+msgid "Enable Registration Consent"
+msgstr "Enable Registration Consent"
+
+msgid "Add a marketing consent checkbox to the user registration form"
+msgstr "Add a marketing consent checkbox to the user registration form"
+
+msgid "Cart Tracking"
+msgstr "Cart Tracking"
+
+msgid "Enable Cart Tracking"
+msgstr "Enable Cart Tracking"
+
+msgid "Track abandoned carts and send data to ActiveTrail"
+msgstr "Track abandoned carts and send data to ActiveTrail"
+
+msgid "Cart Abandonment Time"
+msgstr "Cart Abandonment Time"
+
+msgid "Minutes after which a cart is considered abandoned."
+msgstr "Minutes after which a cart is considered abandoned."
+
+msgid "Product Feed"
+msgstr "Product Feed"
+
+msgid "Enable Product Feed"
+msgstr "Enable Product Feed"
+
+msgid "Generate product feed for Google/Facebook integration"
+msgstr "Generate product feed for Google/Facebook integration"
+
+msgid "Feed Title"
+msgstr "Feed Title"
+
+msgid "Title for the product feed."
+msgstr "Title for the product feed."
+
+msgid "Feed Description"
+msgstr "Feed Description"
+
+msgid "Description for the product feed."
+msgstr "Description for the product feed."
+
+msgid "Debug Settings"
+msgstr "Debug Settings"
+
+msgid "Debug Mode"
+msgstr "Debug Mode"
+
+msgid "Enable debug logging (requires WP_DEBUG to be enabled)"
+msgstr "Enable debug logging (requires WP_DEBUG to be enabled)"
+
+msgid "Product Catalog Export"
+msgstr "Product Catalog Export"
+
+msgid "Export your product catalog for Google Merchant Center and Facebook Catalog. The feeds update automatically when products change."
+msgstr "Export your product catalog for Google Merchant Center and Facebook Catalog. The feeds update automatically when products change."
+
+msgid "Last updated: %s"
+msgstr "Last updated: %s"
+
+msgid "Never updated"
+msgstr "Never updated"
+
+
+
+msgid "Monitor and debug ActiveTrail plugin activity, especially product feed generation issues."
+msgstr "Monitor and debug ActiveTrail plugin activity, especially product feed generation issues."
+
+msgid "Never"
+msgstr "Never"
+
+msgid "Enter API key first to load groups"
+msgstr "Enter API key first to load groups"
+
+msgid "Select a group..."
+msgstr "Select a group..."
+
+msgid "Failed to load groups"
+msgstr "Failed to load groups"
+
+msgid "ActiveTrail for WooCommerce"
+msgstr "ActiveTrail for WooCommerce"
+
+msgid "Plugin is not fully configured. Please complete the following:"
+msgstr "Plugin is not fully configured. Please complete the following:"
+
+msgid "ActiveTrail settings saved successfully!"
+msgstr "ActiveTrail settings saved successfully!"
+
+msgid "Save Group"
+msgstr "Save Group"
+
+msgid "Save Key"
+msgstr "Save Key"
+
+msgid "Refresh Groups"
+msgstr "Refresh Groups"
+
+msgid "Please select a group first"
+msgstr "Please select a group first"
+
+msgid "Saving..."
+msgstr "Saving..."
+
+msgid "Saving group..."
+msgstr "Saving group..."
+
+msgid "Group saved successfully!"
+msgstr "Group saved successfully!"
+
+msgid "Failed to save group:"
+msgstr "Failed to save group:"
+
+msgid "Network error occurred"
+msgstr "Network error occurred"
+
+msgid "Refreshing..."
+msgstr "Refreshing..."
+
+msgid "Refreshing groups..."
+msgstr "Refreshing groups..."
+
+msgid "Debug Info:"
+msgstr "Debug Info:"
+
+msgid "Sync"
+msgstr "Sync"
+
+msgid "Status"
+msgstr "Status"
+
+msgid "Description"
+msgstr "Description"
+
+msgid "Orders"
+msgstr "Orders"
+
+msgid "Category"
+msgstr "Category"
+
+msgid "Pending Orders"
+msgstr "Pending Orders"
+
+msgid "Active Orders"
+msgstr "Active Orders"
+
+msgid "Completed Orders"
+msgstr "Completed Orders"
+
+msgid "Cancelled/Failed Orders"
+msgstr "Cancelled/Failed Orders"
+
+msgid "Custom Statuses"
+msgstr "Custom Statuses"
+
+msgid "Custom"
+msgstr "Custom"
+
+msgid "Recommended for sync"
+msgstr "Recommended for sync"
+
+msgid "Recommended"
+msgstr "Recommended"
+
+msgid "Summary"
+msgstr "Summary"
+
+msgid "statuses enabled for sync"
+msgstr "statuses enabled for sync"
+
+msgid "statuses synchronized"
+msgstr "statuses synchronized"
+
+msgid "custom statuses detected"
+msgstr "custom statuses detected"
+
+msgid "total orders"
+msgstr "total orders"
+
+msgid "Enable Recommended"
+msgstr "Enable Recommended"
+
+msgid "Enable All"
+msgstr "Enable All"
+
+msgid "Disable All"
+msgstr "Disable All"
+
+msgid "API Documentation"
+msgstr "API Documentation"
+
+msgid "Support"
+msgstr "Support"
+
+msgid "Google Merchant Center"
+msgstr "Google Merchant Center"
+
+msgid "Use this feed URL in Google Merchant Center to sync your products for Google Shopping ads."
+msgstr "Use this feed URL in Google Merchant Center to sync your products for Google Shopping ads."
+
+msgid "Copy URL"
+msgstr "Copy URL"
+
+msgid "Copy"
+msgstr "Copy"
+
+msgid "Generate new security key"
+msgstr "Generate new security key"
+
+msgid "Refresh Key"
+msgstr "Refresh Key"
+
+msgid "After clicking Refresh Key, a new key is generated for the feed. As a result, the feed URL changes, so you need to update the link in the catalog system (Google Merchant Center / Facebook Catalog) for the synchronization to continue working properly."
+msgstr "After clicking Refresh Key, a new key is generated for the feed. As a result, the feed URL changes, so you need to update the link in the catalog system (Google Merchant Center / Facebook Catalog) for the synchronization to continue working properly."
+
+msgid "After clicking Refresh Key, a new key is generated for the feed. As a result, the feed URL changes, so you need to update the link in Google Merchant Center for the synchronization to continue working properly."
+msgstr "After clicking Refresh Key, a new key is generated for the feed. As a result, the feed URL changes, so you need to update the link in Google Merchant Center for the synchronization to continue working properly."
+
+msgid "After clicking Refresh Key, a new key is generated for the feed. As a result, the feed URL changes, so you need to update the link in Facebook Catalog for the synchronization to continue working properly."
+msgstr "After clicking Refresh Key, a new key is generated for the feed. As a result, the feed URL changes, so you need to update the link in Facebook Catalog for the synchronization to continue working properly."
+
+msgid "Preview Feed"
+msgstr "Preview Feed"
+
+msgid "Open Google Merchant Center"
+msgstr "Open Google Merchant Center"
+
+msgid "Facebook Catalog"
+msgstr "Facebook Catalog"
+
+msgid "Use this feed URL in Facebook Business Manager to sync your products for Facebook and Instagram ads."
+msgstr "Use this feed URL in Facebook Business Manager to sync your products for Facebook and Instagram ads."
+
+msgid "Open Facebook Business Manager"
+msgstr "Open Facebook Business Manager"
+
+msgid "Feed Status"
+msgstr "Feed Status"
+
+msgid "Total Products:"
+msgstr "Total Products:"
+
+msgid "Feed Format:"
+msgstr "Feed Format:"
+
+msgid "XML (Google) / JSON (Facebook)"
+msgstr "XML (Google) / JSON (Facebook)"
+
+msgid "Auto-updating"
+msgstr "Auto-updating"
+
+msgid "How to Use"
+msgstr "How to Use"
+
+msgid "Copy the feed URL"
+msgstr "Copy the feed URL"
+
+msgid "Click the \"Copy\" button next to the feed URL for your desired platform."
+msgstr "Click the \"Copy\" button next to the feed URL for your desired platform."
+
+msgid "Add to your advertising platform"
+msgstr "Add to your advertising platform"
+
+msgid "Paste the URL in Google Merchant Center or Facebook Business Manager product catalog settings."
+msgstr "Paste the URL in Google Merchant Center or Facebook Business Manager product catalog settings."
+
+msgid "Automatic updates"
+msgstr "Automatic updates"
+
+msgid "Your product catalog will update automatically whenever you change products, prices, or inventory."
+msgstr "Your product catalog will update automatically whenever you change products, prices, or inventory."
+
+msgid "Copied!"
+msgstr "Copied!"
+
+msgid "Failed to copy. Please select and copy manually."
+msgstr "Failed to copy. Please select and copy manually."
+
+msgid "Security key refreshed successfully!"
+msgstr "Security key refreshed successfully!"
+
+msgid "Failed to refresh key:"
+msgstr "Failed to refresh key:"
+
+msgid "Unknown error"
+msgstr "Unknown error"
+
+msgid "Product Feed Debug Info"
+msgstr "Product Feed Debug Info"
+
+msgid "Total Products Found:"
+msgstr "Total Products Found:"
+
+msgid "Products Added to Feed:"
+msgstr "Products Added to Feed:"
+
+msgid "Products Skipped:"
+msgstr "Products Skipped:"
+
+msgid "Feed Generation Time:"
+msgstr "Feed Generation Time:"
+
+msgid "Last Feed Update:"
+msgstr "Last Feed Update:"
+
+msgid "Log File Size:"
+msgstr "Log File Size:"
+
+msgid "Debug Mode:"
+msgstr "Debug Mode:"
+
+msgid "Active"
+msgstr "Active"
+
+msgid "Inactive"
+msgstr "Inactive"
+
+msgid "Last Updated:"
+msgstr "Last Updated:"
+
+
+
+msgid "All Levels"
+msgstr "All Levels"
+
+msgid "Errors Only"
+msgstr "Errors Only"
+
+msgid "Warnings Only"
+msgstr "Warnings Only"
+
+msgid "Info Only"
+msgstr "Info Only"
+
+msgid "Debug Only"
+msgstr "Debug Only"
+
+msgid "All Contexts"
+msgstr "All Contexts"
+
+msgid "Product Feed Only"
+msgstr "Product Feed Only"
+
+msgid "API Only"
+msgstr "API Only"
+
+msgid "Cart Only"
+msgstr "Cart Only"
+
+msgid "Order Only"
+msgstr "Order Only"
+
+msgid "Refresh"
+msgstr "Refresh"
+
+
+
+msgid "Test Feed Generation"
+msgstr "Test Feed Generation"
+
+
+
+
+
+msgid "entries"
+msgstr "entries"
+
+msgid "filtered"
+msgstr "filtered"
+
+msgid "Auto-refresh (5s)"
+msgstr "Auto-refresh (5s)"
+
+
+
+
+
+msgid "No logs match the current filters"
+msgstr "No logs match the current filters"
+
+msgid "Are you sure you want to clear all logs?"
+msgstr "Are you sure you want to clear all logs?"
+
+msgid "Failed to clear logs:"
+msgstr "Failed to clear logs:"
+
+msgid "Error clearing logs"
+msgstr "Error clearing logs"
+
+msgid "Testing..."
+msgstr "Testing..."
+
+msgid "Feed test failed:"
+msgstr "Feed test failed:"
+
+msgid "Error testing feed generation"
+msgstr "Error testing feed generation"
+
+msgid "Product Catalog"
+msgstr "Product Catalog"
+
+msgid "API key is required"
+msgstr "API key is required"
+
+msgid "API key seems too short"
+msgstr "API key seems too short"
+
+msgid "No group selected - customers will be added to default group"
+msgstr "No group selected - customers will be added to default group"
+
+msgid "At least one order status must be selected"
+msgstr "At least one order status must be selected"
+
+msgid "Consent text is empty - using default text"
+msgstr "Consent text is empty - using default text"
+
+msgid "Cart abandonment time must be a positive number"
+msgstr "Cart abandonment time must be a positive number"
+
+msgid "Order received, awaiting payment"
+msgstr "Order received, awaiting payment"
+
+msgid "Payment received, order is being processed"
+msgstr "Payment received, order is being processed"
+
+msgid "Order on hold, awaiting action"
+msgstr "Order on hold, awaiting action"
+
+msgid "Order completed successfully"
+msgstr "Order completed successfully"
+
+msgid "Order cancelled by customer or admin"
+msgstr "Order cancelled by customer or admin"
+
+msgid "Order refunded"
+msgstr "Order refunded"
+
+msgid "Payment failed or order failed"
+msgstr "Payment failed or order failed"
+
+msgid "Custom order status"
+msgstr "Custom order status"
+
+msgid "Invalid import data"
+msgstr "Invalid import data"
+
+msgid "Import validation failed"
+msgstr "Import validation failed"
+
+msgid "Settings imported successfully"
+msgstr "Settings imported successfully"
+
+msgid "Failed to save imported settings"
+msgstr "Failed to save imported settings"
+
+msgid "API key not configured"
+msgstr "API key not configured"
+
+msgid "Group not selected"
+msgstr "Group not selected"
+
+msgid "Groups retrieved from cache"
+msgstr "Groups retrieved from cache"
+
+msgid "Connection successful"
+msgstr "Connection successful"
+
+msgid "Connection failed"
+msgstr "Connection failed"
+
+msgid "Not tested"
+msgstr "Not tested"
+
+msgid "Last tested: %s"
+msgstr "Last tested: %s"
+
+msgid "No groups found"
+msgstr "No groups found"
+
+msgid "Not configured"
+msgstr "Not configured"
+
+msgid "English"
+msgstr "English"
+
+msgid "עברית"
+msgstr "עברית"
+
+msgid "Español"
+msgstr "Spanish"
+
+msgid "Français"
+msgstr "French"
+
+# Additional button translations for different languages
+msgid "בדוק חיבור"
+msgstr "בדוק חיבור"
+
+msgid "Probar conexión"
+msgstr "Probar conexión"
+
+msgid "Tester la connexión"
+msgstr "Tester la connexión"
+
+msgid "רענן קבוצות"
+msgstr "רענן קבוצות"
+
+msgid "Actualizar grupos"
+msgstr "Actualizar grupos"
+
+msgid "Actualiser les groupes"
+msgstr "Actualiser les groupes"
+
+msgid "שמור קבוצה"
+msgstr "שמור קבוצה"
+
+msgid "Guardar grupo"
+msgstr "Guardar grupo"
+
+msgid "Enregistrer le groupe"
+msgstr "Enregistrer le groupe"
+
+# Coupon Management Translations
+msgid "Coupons"
+msgstr "Coupons"
+
+msgid "Coupon Management"
+msgstr "Coupon Management"
+
+msgid "Create and manage WooCommerce coupons directly from the ActiveTrail plugin."
+msgstr "Create and manage WooCommerce coupons directly from the ActiveTrail plugin."
+
+msgid "Create New Coupon"
+msgstr "Create New Coupon"
+
+msgid "Coupon Code"
+msgstr "Coupon Code"
+
+msgid "Enter coupon code"
+msgstr "Enter coupon code"
+
+msgid "Unique code customers will use"
+msgstr "Unique code customers will use"
+
+msgid "Discount Type"
+msgstr "Discount Type"
+
+msgid "Percentage discount"
+msgstr "Percentage discount"
+
+msgid "Fixed cart discount"
+msgstr "Fixed cart discount"
+
+msgid "Fixed product discount"
+msgstr "Fixed product discount"
+
+msgid "Coupon Amount"
+msgstr "Coupon Amount"
+
+msgid "0.00"
+msgstr "0.00"
+
+msgid "Value of the discount"
+msgstr "Value of the discount"
+
+msgid "Optional description"
+msgstr "Optional description"
+
+msgid "Expiry Date"
+msgstr "Expiry Date"
+
+msgid "Leave empty for no expiry"
+msgstr "Leave empty for no expiry"
+
+msgid "Usage Limit"
+msgstr "Usage Limit"
+
+msgid "Unlimited"
+msgstr "Unlimited"
+
+msgid "Maximum number of uses"
+msgstr "Maximum number of uses"
+
+msgid "Minimum Amount"
+msgstr "Minimum Amount"
+
+msgid "Minimum order amount required"
+msgstr "Minimum order amount required"
+
+msgid "Allow free shipping"
+msgstr "Allow free shipping"
+
+msgid "Check this box if the coupon grants free shipping"
+msgstr "Check this box if the coupon grants free shipping"
+
+msgid "Create Coupon"
+msgstr "Create Coupon"
+
+msgid "Reset Form"
+msgstr "Reset Form"
+
+msgid "Existing Coupons"
+msgstr "Existing Coupons"
+
+msgid "No coupons found. Create your first coupon using the form above."
+msgstr "No coupons found. Create your first coupon using the form above."
+
+msgid "Code"
+msgstr "Code"
+
+msgid "Type"
+msgstr "Type"
+
+msgid "Amount"
+msgstr "Amount"
+
+msgid "Usage"
+msgstr "Usage"
+
+msgid "Expiry"
+msgstr "Expiry"
+
+msgid "Actions"
+msgstr "Actions"
+
+msgid "Percentage"
+msgstr "Percentage"
+
+msgid "Fixed Cart"
+msgstr "Fixed Cart"
+
+msgid "Fixed Product"
+msgstr "Fixed Product"
+
+msgid "No expiry"
+msgstr "No expiry"
+
+msgid "Expired"
+msgstr "Expired"
+
+msgid "Used Up"
+msgstr "Used Up"
+
+msgid "Edit coupon"
+msgstr "Edit coupon"
+
+msgid "Delete coupon"
+msgstr "Delete coupon"
+
+msgid "Please fill in all required fields."
+msgstr "Please fill in all required fields."
+
+msgid "Creating..."
+msgstr "Creating..."
+
+msgid "Failed to create coupon:"
+msgstr "Failed to create coupon:"
+
+msgid "Are you sure you want to delete the coupon"
+msgstr "Are you sure you want to delete the coupon"
+
+msgid "Failed to delete coupon:"
+msgstr "Failed to delete coupon:"
+
+msgid "Error deleting coupon"
+msgstr "Error deleting coupon"
+
+msgid "Please fill in all required fields with valid values."
+msgstr "Please fill in all required fields with valid values."
+
+msgid "Invalid discount type."
+msgstr "Invalid discount type."
+
+msgid "A coupon with this code already exists."
+msgstr "A coupon with this code already exists."
+
+msgid "Coupon \"%s\" created successfully!"
+msgstr "Coupon \"%s\" created successfully!"
+
+msgid "Failed to create coupon."
+msgstr "Failed to create coupon."
+
+msgid "Error creating coupon: %s"
+msgstr "Error creating coupon: %s"
+
+msgid "Coupon ID is required."
+msgstr "Coupon ID is required."
+
+msgid "Coupon not found."
+msgstr "Coupon not found."
+
+msgid "Coupon \"%s\" deleted successfully!"
+msgstr "Coupon \"%s\" deleted successfully!"
+
+msgid "Failed to delete coupon."
+msgstr "Failed to delete coupon."
+
+msgid "Error deleting coupon: %s"
+msgstr "Error deleting coupon: %s"
+
+# Save Changes Button Translation
+msgid "Save Changes"
+msgstr "Save Changes"
+
+msgid "שמירת שינויים"
+msgstr "Save Changes"
+
+# New button translations
+msgid "Full Guide"
+msgstr "Full Guide"
+
+# Historical Sync Translations
+msgid "Historical Contact Sync"
+msgstr "Historical Contacts and Orders Sync"
+
+msgid "Historical Contact Synchronization"
+msgstr "Historical Contacts and Orders Synchronization"
+
+msgid "Historical Contacts and Orders Sync"
+msgstr "Historical Contacts and Orders Sync"
+
+msgid "Historical Contacts and Orders Synchronization"
+msgstr "Historical Contacts and Orders Synchronization"
+
+# New translations for separated sync buttons and stats
+msgid "Sync Contacts Only"
+msgstr "Sync Contacts Only"
+
+msgid "Sync Contacts + Orders"
+msgstr "Sync Contacts + Orders"
+
+msgid "Contacts"
+msgstr "Contacts"
+
+msgid "Orders"
+msgstr "Orders"
+
+msgid "Overall"
+msgstr "Overall"
+
+msgid "Total Successful:"
+msgstr "Total Successful:"
+
+msgid "Total Failed:"
+msgstr "Total Failed:"
+
+msgid "Total:"
+msgstr "Total:"
+
+# Error messages
+msgid "Partial failure: %d succeeded, %d failed"
+msgstr "Partial failure: %d succeeded, %d failed"
+
+msgid "Contact already exists in ActiveTrail"
+msgstr "Contact already exists in ActiveTrail"
+
+msgid "Invalid email address"
+msgstr "Invalid email address"
+
+msgid "Validation error"
+msgstr "Validation error"
+
+msgid "Unknown error"
+msgstr "Unknown error"
+
+msgid "Download Failed Contacts CSV"
+msgstr "Download Failed Contacts CSV"
+
+msgid "Check logs for detailed error information"
+msgstr "Check logs for detailed error information"
+
+msgid "Batch import had failures - specific contact not identified by API"
+msgstr "Batch import had failures - specific contact not identified by API"
+
+msgid "Exception type: %s"
+msgstr "Exception type: %s"
+
+msgid "Full chunk import failed"
+msgstr "Full chunk import failed"
+
+msgid "Exception: %s"
+msgstr "Exception: %s"
+
+msgid "Partial failure in batch import"
+msgstr "Partial failure in batch import"
+
+msgid "Email"
+msgstr "Email"
+
+msgid "Error Reason"
+msgstr "Error Reason"
+
+msgid "Failed At"
+msgstr "Failed At"
+
+msgid "User ID"
+msgstr "User ID"
+
+msgid "Additional Info"
+msgstr "Additional Info"
+
+# Product Export Wizard translations
+msgid "Choose Format"
+msgstr "Choose Format"
+
+msgid "Choose Platform"
+msgstr "Choose Platform"
+
+msgid "Get Feed URL"
+msgstr "Get Feed URL"
+
+msgid "Step 1: Choose Feed Format"
+msgstr "Step 1: Choose Feed Format"
+
+msgid "Step 2: Choose Platform"
+msgstr "Step 2: Choose Platform"
+
+msgid "Step 3: Your Feed URL"
+msgstr "Step 3: Your Feed URL"
+
+msgid "Select the format for your product feed"
+msgstr "Select the format for your product feed"
+
+msgid "Select the platform where you want to use this feed"
+msgstr "Select the platform where you want to use this feed"
+
+msgid "Copy this URL and use it in your advertising platform"
+msgstr "Copy this URL and use it in your advertising platform"
+
+msgid "Format:"
+msgstr "Format:"
+
+msgid "Platform:"
+msgstr "Platform:"
+
+msgid "Back"
+msgstr "Back"
+
+msgid "Start Over"
+msgstr "Start Over"
+
+msgid "For Google Shopping ads and product listings"
+msgstr "For Google Shopping ads and product listings"
+
+msgid "For Facebook and Instagram ads"
+msgstr "For Facebook and Instagram ads"
+
+msgid "No URL available. Please select format and platform first."
+msgstr "No URL available. Please select format and platform first."
+
+msgid "Please select format and platform first."
+msgstr "Please select format and platform first."
+
+msgid "Failed to copy. Please select and copy manually."
+msgstr "Failed to copy. Please select and copy manually."
+
+msgid "XML"
+msgstr "XML"
+
+msgid "JSON"
+msgstr "JSON"
+
+msgid "contact"
+msgstr "contact"
+
+msgid "contacts"
+msgstr "contacts"
+
+msgid "failed"
+msgstr "failed"
+
+# Additional error reasons
+msgid "API authentication failed"
+msgstr "API authentication failed"
+
+msgid "API rate limit exceeded"
+msgstr "API rate limit exceeded"
+
+msgid "ActiveTrail server error"
+msgstr "ActiveTrail server error"
+
+msgid "Network connection error"
+msgstr "Network connection error"
+
+msgid "Missing required field"
+msgstr "Missing required field"
+
+msgid "Group/List error"
+msgstr "Group/List error"
+
+msgid "ActiveTrail import limit reached"
+msgstr "ActiveTrail import limit reached"
+
+msgid "No contacts or orders found"
+msgstr "No contacts or orders found"
+
+msgid "No contacts found"
+msgstr "No contacts found"
+
+msgid "No orders found"
+msgstr "No orders found"
+
+msgid "%s for the date range %s to %s. Please check:"
+msgstr "%s for the date range %s to %s. Please check:"
+
+msgid "That there are users or orders created in this date range"
+msgstr "That there are users or orders created in this date range"
+
+msgid "That users have provided consent (if consent is required)"
+msgstr "That users have provided consent (if consent is required)"
+
+msgid "That there are orders with the selected statuses in this date range"
+msgstr "That there are orders with the selected statuses in this date range"
+
+msgid "That the date range is correct"
+msgstr "That the date range is correct"
