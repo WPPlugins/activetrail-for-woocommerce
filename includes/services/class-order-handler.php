@@ -78,6 +78,64 @@ class ActiveTrail_Order_Handler
     }
 
     /**
+     * Check if order status should trigger events
+     *
+     * @param string $status Order status (with or without 'wc-' prefix).
+     * @return bool True if status should trigger events.
+     */
+    private function should_trigger_status_event($status)
+    {
+        // Get settings from ActiveTrail_Settings class.
+        $settings = ActiveTrail_Settings::get_all();
+        
+        // Get enabled statuses.
+        $enabled_statuses = isset($settings['order_statuses']) ? $settings['order_statuses'] : array();
+        
+        // Backward compatibility: if empty array, treat as all enabled.
+        if (empty($enabled_statuses)) {
+            return true;
+        }
+        
+        // Ensure status comparison works correctly by removing 'wc-' prefix if present.
+        $normalized_status = str_replace('wc-', '', $status);
+        
+        return in_array($normalized_status, $enabled_statuses, true);
+    }
+
+    /**
+     * Check if order status event was already sent (deduplication)
+     * Uses transient with 5-second time bucket to prevent duplicate events from multiple hooks
+     *
+     * @param int $order_id Order ID.
+     * @param string $status Order status (normalized, without 'wc-' prefix).
+     * @return bool True if event was already sent (duplicate), false if new.
+     */
+    private function is_order_status_event_duplicate($order_id, $status)
+    {
+        // Normalize status.
+        $normalized_status = str_replace('wc-', '', $status);
+        
+        // Create time bucket: round to nearest 5 seconds to catch rapid duplicate calls.
+        $time_bucket = floor(time() / 5) * 5;
+        
+        // Create transient key.
+        $transient_key = 'activetrail_order_dedup_' . $order_id . '_' . $normalized_status . '_' . $time_bucket;
+        
+        // Check if transient exists (event already sent).
+        $existing = get_transient($transient_key);
+        
+        if ($existing !== false) {
+            // Event already sent in this time bucket.
+            return true;
+        }
+        
+        // Mark as sent by setting transient (expires in 10 seconds).
+        set_transient($transient_key, time(), 10);
+        
+        return false;
+    }
+
+    /**
      * Handle order status change
      *
      * @param int $order_id Order ID.
@@ -87,21 +145,24 @@ class ActiveTrail_Order_Handler
      */
     public function handle_order_status_change($order_id, $old_status, $new_status, $order)
     {
+        // Check if this status should trigger events.
+        if (!$this->should_trigger_status_event($new_status)) {
+            $this->log('Order status change skipped - status not enabled: ' . $new_status, 'debug');
+            return;
+        }
+
+        // Deduplication: Check if this event was already sent (prevents duplicate events from multiple hooks).
+        $normalized_status = str_replace('wc-', '', $new_status);
+        if ($this->is_order_status_event_duplicate($order_id, $normalized_status)) {
+            $this->log('Order status change skipped - duplicate event detected for order ' . $order_id . ' status ' . $new_status, 'debug');
+            return;
+        }
+
         // Get settings from ActiveTrail_Settings class.
         $settings = ActiveTrail_Settings::get_all();
 
-        // Check if we should sync this status.
-        $sync_statuses = isset($settings['order_statuses']) ? $settings['order_statuses'] : array('completed');
-
         // Debug log to help diagnose status comparison issues.
-        $this->log('Checking order status change: ' . $new_status . ' against sync statuses: ' . implode(', ', $sync_statuses), 'debug');
-
-        // Ensure status comparison works correctly by removing 'wc-' prefix if present.
-        $normalized_status = str_replace('wc-', '', $new_status);
-
-        if (!in_array( $normalized_status, $sync_statuses, true )) {
-            return;
-        }
+        $this->log('Checking order status change: ' . $new_status . ' against sync statuses: ' . implode(', ', $settings['order_statuses'] ?? array()), 'debug');
 
         // Check consent if required.
         if (!$this->should_sync_order($order)) {
@@ -166,40 +227,85 @@ class ActiveTrail_Order_Handler
             $this->log('Customer ID: ' . ($customer_id ? $customer_id : 'GUEST (0)'), 'debug');
             $this->log('Billing Email: ' . $billing_email, 'debug');
 
-            // CRITICAL: Always check if there's a guest contact first!
-            // Even if order meta has a registered external ID, we should use guest contact if it exists.
-            // This prevents creating duplicate contacts when user registered during checkout.
-            $this->log('STEP 1: Checking for existing guest contact...', 'debug');
-            $existing_guest_contact = null;
+            // CRITICAL: Always check if there's an existing contact first!
+            // Check all contacts (both guest and registered) to find the correct one.
+            $this->log('STEP 1: Checking for existing contact...', 'debug');
+            $existing_contact_external_id = null;
 
             if (!empty($billing_email) && !empty($this->api_client)) {
                 try {
                     $existing_check = $this->api_client->get_customer_by_email($billing_email);
                     if (!is_wp_error($existing_check) && !empty($existing_check['exists'])) {
+                        // Handle both single contact and array of contacts.
                         $existing_data = $existing_check['data'];
-                        $existing_external_id = isset($existing_data['externalId'])
-                            ? $existing_data['externalId']
-                            : null;
+                        $contacts_to_check = is_array($existing_data) && isset($existing_data[0])
+                            ? $existing_data
+                            : array($existing_data);
 
-                        // If existing contact is a guest contact, ALWAYS use it.
-                        if (!empty($existing_external_id) && strpos($existing_external_id, 'WC-CONTACT-GUEST-') === 0) {
-                            $existing_guest_contact = $existing_external_id;
-                            $this->log('✓ Found existing guest contact: ' . $existing_guest_contact . ' - will use it', 'info');
+                        // Priority: If user is logged in and email matches, prefer registered contact (WC-CONTACT-{user_id})
+                        // Otherwise, prefer any existing contact (guest or registered)
+                        $preferred_registered_contact = null;
+                        $preferred_guest_contact = null;
+                        $any_existing_contact = null;
 
-                            // Update order meta to use guest contact.
-                            $order->update_meta_data('_activetrail_external_id', $existing_guest_contact);
+                        foreach ($contacts_to_check as $contact_data) {
+                            $contact_external_id = isset($contact_data['externalId'])
+                                ? $contact_data['externalId']
+                                : null;
+
+                            if (empty($contact_external_id)) {
+                                continue;
+                            }
+
+                            // Store first contact found as fallback
+                            if (empty($any_existing_contact)) {
+                                $any_existing_contact = $contact_external_id;
+                            }
+
+                            // Check if this is a registered contact for the logged-in user
+                            if ($customer_id && strpos($contact_external_id, 'WC-CONTACT-' . $customer_id) === 0) {
+                                $preferred_registered_contact = $contact_external_id;
+                                $this->log('✓ Found registered contact for customer ID ' . $customer_id . ': ' . $contact_external_id, 'info');
+                                break; // Found the best match, stop searching
+                            }
+
+                            // Check if this is a guest contact
+                            if (strpos($contact_external_id, 'WC-CONTACT-GUEST-') === 0) {
+                                if (empty($preferred_guest_contact)) {
+                                    $preferred_guest_contact = $contact_external_id;
+                                }
+                            }
+                        }
+
+                        // Determine which contact to use
+                        if (!empty($preferred_registered_contact)) {
+                            $existing_contact_external_id = $preferred_registered_contact;
+                            $this->log('✓ Using registered contact: ' . $existing_contact_external_id, 'info');
+                        } elseif (!empty($preferred_guest_contact)) {
+                            $existing_contact_external_id = $preferred_guest_contact;
+                            $this->log('✓ Using guest contact: ' . $existing_contact_external_id, 'info');
+                        } elseif (!empty($any_existing_contact)) {
+                            // Use any existing contact as fallback
+                            $existing_contact_external_id = $any_existing_contact;
+                            $this->log('✓ Using existing contact (fallback): ' . $existing_contact_external_id, 'info');
+                        }
+
+                        // Update order meta to use the correct contact.
+                        if (!empty($existing_contact_external_id)) {
+                            $order->update_meta_data('_activetrail_external_id', $existing_contact_external_id);
                             $order->save();
+                            $this->log('✓ Updated order meta with correct external_id: ' . $existing_contact_external_id, 'info');
                         }
                     }
                 } catch (Exception $check_e) {
-                    $this->log('Could not check for existing guest contact: ' . $check_e->getMessage(), 'debug');
+                    $this->log('Could not check for existing contact: ' . $check_e->getMessage(), 'debug');
                 }
             }
 
-            // STEP 2: Use guest contact if found, otherwise use stored external ID.
-            if (!empty($existing_guest_contact)) {
-                $external_id = $existing_guest_contact;
-                $this->log('✓ Using existing guest contact: ' . $external_id, 'info');
+            // STEP 2: Use existing contact if found, otherwise use stored external ID.
+            if (!empty($existing_contact_external_id)) {
+                $external_id = $existing_contact_external_id;
+                $this->log('✓ Using existing contact from API: ' . $external_id, 'info');
             } else {
                 // Use stored external ID from order meta.
                 $this->log('STEP 2: Getting external_id from order meta...', 'debug');
@@ -275,10 +381,78 @@ class ActiveTrail_Order_Handler
                     $this->log('✓✓✓ SUCCESS: Contact subscription status updated successfully for order ' . $order_id, 'info');
                 } else {
                     $error_msg = isset($contact_result['message']) ? $contact_result['message'] : 'Unknown error';
-                    $this->log('✗✗✗ FAILED: Contact subscription status update failed for order ' . $order_id, 'error');
-                    $this->log('Error message: ' . $error_msg, 'error');
+                    $response_code = isset($contact_result['data']['Message']) ? json_decode($contact_result['data']['Message'], true) : null;
+                    $is_404 = false;
+                    
+                    if ($response_code && isset($response_code['status']) && $response_code['status'] === '404') {
+                        $is_404 = true;
+                        $this->log('✗✗✗ FAILED: Contact not found (404) - external_id may be incorrect, attempting to find correct contact...', 'error');
+                    } else {
+                        $this->log('✗✗✗ FAILED: Contact subscription status update failed for order ' . $order_id, 'error');
+                        $this->log('Error message: ' . $error_msg, 'error');
+                    }
+                    
                     if (isset($contact_result['data'])) {
                         $this->log('Error data: ' . wp_json_encode($contact_result['data']), 'error');
+                    }
+
+                    // If 404 error, try to find the correct contact and retry
+                    if ($is_404 && !empty($billing_email) && !empty($this->api_client)) {
+                        $this->log('Attempting to find correct contact for email: ' . $billing_email, 'info');
+                        try {
+                            $retry_check = $this->api_client->get_customer_by_email($billing_email);
+                            if (!is_wp_error($retry_check) && !empty($retry_check['exists'])) {
+                                $retry_data = $retry_check['data'];
+                                $retry_contacts = is_array($retry_data) && isset($retry_data[0])
+                                    ? $retry_data
+                                    : array($retry_data);
+
+                                // Find any existing contact (prefer registered, then guest, then any)
+                                $correct_external_id = null;
+                                foreach ($retry_contacts as $retry_contact) {
+                                    $retry_external_id = isset($retry_contact['externalId']) ? $retry_contact['externalId'] : null;
+                                    if (empty($retry_external_id)) {
+                                        continue;
+                                    }
+
+                                    // Prefer registered contact if customer_id matches
+                                    if ($customer_id && strpos($retry_external_id, 'WC-CONTACT-' . $customer_id) === 0) {
+                                        $correct_external_id = $retry_external_id;
+                                        break;
+                                    }
+
+                                    // Otherwise use first contact found
+                                    if (empty($correct_external_id)) {
+                                        $correct_external_id = $retry_external_id;
+                                    }
+                                }
+
+                                if (!empty($correct_external_id) && $correct_external_id !== $external_id) {
+                                    $this->log('✓ Found correct contact: ' . $correct_external_id . ' (was trying: ' . $external_id . ')', 'info');
+                                    $external_id = $correct_external_id;
+                                    
+                                    // Update order meta with correct external_id
+                                    $order->update_meta_data('_activetrail_external_id', $correct_external_id);
+                                    $order->save();
+                                    
+                                    // Retry the update with correct external_id
+                                    $customer_data['externalId'] = $correct_external_id;
+                                    $this->log('Retrying contact update with correct external_id: ' . $correct_external_id, 'info');
+                                    $retry_result = $this->api_client->update_customer($correct_external_id, $customer_data);
+                                    
+                                    if (!empty($retry_result['success'])) {
+                                        $this->log('✓✓✓ SUCCESS: Contact subscription status updated successfully after retry for order ' . $order_id, 'info');
+                                    } else {
+                                        $retry_error = isset($retry_result['message']) ? $retry_result['message'] : 'Unknown error';
+                                        $this->log('✗✗✗ FAILED: Contact update still failed after retry: ' . $retry_error, 'error');
+                                    }
+                                } else {
+                                    $this->log('✗ Could not find correct contact or contact already correct', 'warning');
+                                }
+                            }
+                        } catch (Exception $retry_e) {
+                            $this->log('Could not retry contact update: ' . $retry_e->getMessage(), 'error');
+                        }
                     }
                 }
             }
@@ -357,26 +531,22 @@ class ActiveTrail_Order_Handler
         // Log new order.
         $this->log('New order created: ' . $order_id . ' (Status: ' . $order->get_status() . ')');
 
-        // Check if we should sync this order immediately.
-        $sync_statuses = isset($settings['order_statuses']) ? $settings['order_statuses'] : array('completed');
+        // Check if this status should trigger events.
         $current_status = $order->get_status();
+        if (!$this->should_trigger_status_event($current_status)) {
+            $this->log('New order skipped - status not enabled: ' . $current_status . ' for order: ' . $order_id, 'debug');
+            return;
+        }
 
         // Debug log to help diagnose status comparison issues.
-        $this->log('Checking order status: ' . $current_status . ' against sync statuses: ' . implode(', ', $sync_statuses), 'debug');
+        $this->log('Checking order status: ' . $current_status . ' against sync statuses: ' . implode(', ', $settings['order_statuses'] ?? array()), 'debug');
 
-        // Ensure status comparison works correctly by removing 'wc-' prefix if present.
-        $normalized_status = str_replace('wc-', '', $current_status);
-
-        if (in_array( $normalized_status, $sync_statuses, true )) {
-            // Check consent if required.
-            if ($this->should_sync_order($order)) {
-                // Send order data to ActiveTrail (customer data is included in the order).
-                $this->sync_order($order);
-            } else {
-                $this->log('Order sync skipped due to consent check: ' . $order_id);
-            }
+        // Check consent if required.
+        if ($this->should_sync_order($order)) {
+            // Send order data to ActiveTrail (customer data is included in the order).
+            $this->sync_order($order);
         } else {
-            $this->log('Order status not in sync list: ' . $current_status . ' for order: ' . $order_id);
+            $this->log('Order sync skipped due to consent check: ' . $order_id);
         }
     }
 
@@ -393,7 +563,7 @@ class ActiveTrail_Order_Handler
         $order = wc_get_order($order_id);
         if ($order) {
             $customer_id = $order->get_customer_id();
-            $has_consent = isset($posted_data['activetrail_consent']) && $posted_data['activetrail_consent'];
+            $has_consent = ActiveTrail_Consent_Helper::has_consent_from_data( $posted_data );
 
             // Save to order meta.
             if ($has_consent) {
@@ -455,25 +625,23 @@ class ActiveTrail_Order_Handler
             return;
         }
 
+        // Check if this status should trigger events.
+        $current_status = $order->get_status();
+        if (!$this->should_trigger_status_event($current_status)) {
+            $this->log('Payment complete skipped - status not enabled: ' . $current_status . ' for order: ' . $order_id, 'debug');
+            return;
+        }
+
         // Get settings from ActiveTrail_Settings class.
         $settings = ActiveTrail_Settings::get_all();
 
-        // Check if we should sync this order.
-        $sync_statuses = isset($settings['order_statuses']) ? $settings['order_statuses'] : array('completed');
-        $current_status = $order->get_status();
-
         // Debug log to help diagnose status comparison issues.
-        $this->log('Checking order status: ' . $current_status . ' against sync statuses: ' . implode(', ', $sync_statuses), 'debug');
+        $this->log('Checking order status: ' . $current_status . ' against sync statuses: ' . implode(', ', $settings['order_statuses'] ?? array()), 'debug');
 
-        // Ensure status comparison works correctly by removing 'wc-' prefix if present.
-        $normalized_status = str_replace('wc-', '', $current_status);
-
-        if (in_array( $normalized_status, $sync_statuses, true )) {
-            // Check consent if required.
-            if ($this->should_sync_order($order)) {
-                // Send order data to ActiveTrail (customer data is included in the order).
-                $this->sync_order($order);
-            }
+        // Check consent if required.
+        if ($this->should_sync_order($order)) {
+            // Send order data to ActiveTrail (customer data is included in the order).
+            $this->sync_order($order);
         }
     }
 
@@ -497,25 +665,23 @@ class ActiveTrail_Order_Handler
             return;
         }
 
+        // Check if this status should trigger events.
+        $current_status = $order->get_status();
+        if (!$this->should_trigger_status_event($current_status)) {
+            $this->log('Payment complete skipped - status not enabled: ' . $current_status . ' for order: ' . $order_id, 'debug');
+            return;
+        }
+
         // Get settings from ActiveTrail_Settings class.
         $settings = ActiveTrail_Settings::get_all();
 
-        // Check if we should sync this order.
-        $sync_statuses = isset($settings['order_statuses']) ? $settings['order_statuses'] : array('completed');
-        $current_status = $order->get_status();
-
         // Debug log to help diagnose status comparison issues.
-        $this->log('Checking order status: ' . $current_status . ' against sync statuses: ' . implode(', ', $sync_statuses), 'debug');
+        $this->log('Checking order status: ' . $current_status . ' against sync statuses: ' . implode(', ', $settings['order_statuses'] ?? array()), 'debug');
 
-        // Ensure status comparison works correctly by removing 'wc-' prefix if present.
-        $normalized_status = str_replace('wc-', '', $current_status);
-
-        if (in_array( $normalized_status, $sync_statuses, true )) {
-            // Check consent if required.
-            if ($this->should_sync_order($order)) {
-                // Send order data to ActiveTrail (customer data is included in the order).
-                $this->sync_order($order);
-            }
+        // Check consent if required.
+        if ($this->should_sync_order($order)) {
+            // Send order data to ActiveTrail (customer data is included in the order).
+            $this->sync_order($order);
         }
     }
 
@@ -539,25 +705,23 @@ class ActiveTrail_Order_Handler
             return;
         }
 
+        // Check if this status should trigger events.
+        $current_status = $order->get_status();
+        if (!$this->should_trigger_status_event($current_status)) {
+            $this->log('Payment complete skipped - status not enabled: ' . $current_status . ' for order: ' . $order_id, 'debug');
+            return;
+        }
+
         // Get settings from ActiveTrail_Settings class.
         $settings = ActiveTrail_Settings::get_all();
 
-        // Check if we should sync this order.
-        $sync_statuses = isset($settings['order_statuses']) ? $settings['order_statuses'] : array('completed');
-        $current_status = $order->get_status();
-
         // Debug log to help diagnose status comparison issues.
-        $this->log('Checking order status: ' . $current_status . ' against sync statuses: ' . implode(', ', $sync_statuses), 'debug');
+        $this->log('Checking order status: ' . $current_status . ' against sync statuses: ' . implode(', ', $settings['order_statuses'] ?? array()), 'debug');
 
-        // Ensure status comparison works correctly by removing 'wc-' prefix if present.
-        $normalized_status = str_replace('wc-', '', $current_status);
-
-        if (in_array( $normalized_status, $sync_statuses, true )) {
-            // Check consent if required.
-            if ($this->should_sync_order($order)) {
-                // Send order data to ActiveTrail (customer data is included in the order).
-                $this->sync_order($order);
-            }
+        // Check consent if required.
+        if ($this->should_sync_order($order)) {
+            // Send order data to ActiveTrail (customer data is included in the order).
+            $this->sync_order($order);
         }
     }
 
@@ -581,25 +745,23 @@ class ActiveTrail_Order_Handler
             return;
         }
 
+        // Check if this status should trigger events.
+        $current_status = $order->get_status();
+        if (!$this->should_trigger_status_event($current_status)) {
+            $this->log('Payment complete skipped - status not enabled: ' . $current_status . ' for order: ' . $order_id, 'debug');
+            return;
+        }
+
         // Get settings from ActiveTrail_Settings class.
         $settings = ActiveTrail_Settings::get_all();
 
-        // Check if we should sync this order.
-        $sync_statuses = isset($settings['order_statuses']) ? $settings['order_statuses'] : array('completed');
-        $current_status = $order->get_status();
-
         // Debug log to help diagnose status comparison issues.
-        $this->log('Checking order status: ' . $current_status . ' against sync statuses: ' . implode(', ', $sync_statuses), 'debug');
+        $this->log('Checking order status: ' . $current_status . ' against sync statuses: ' . implode(', ', $settings['order_statuses'] ?? array()), 'debug');
 
-        // Ensure status comparison works correctly by removing 'wc-' prefix if present.
-        $normalized_status = str_replace('wc-', '', $current_status);
-
-        if (in_array( $normalized_status, $sync_statuses, true )) {
-            // Check consent if required.
-            if ($this->should_sync_order($order)) {
-                // Send order data to ActiveTrail (customer data is included in the order).
-                $this->sync_order($order);
-            }
+        // Check consent if required.
+        if ($this->should_sync_order($order)) {
+            // Send order data to ActiveTrail (customer data is included in the order).
+            $this->sync_order($order);
         }
     }
 
@@ -626,17 +788,9 @@ class ActiveTrail_Order_Handler
      */
     private function should_sync_order($order)
     {
-        // Get settings from ActiveTrail_Settings class.
-        $settings = ActiveTrail_Settings::get_all();
-
-        // Check if order status is in the list of statuses to sync.
-        $sync_statuses = isset($settings['order_statuses']) ? $settings['order_statuses'] : array('completed');
+        // Check if order status should trigger events (status filtering is handled by should_trigger_status_event).
         $current_status = $order->get_status();
-
-        // Ensure status comparison works correctly by removing 'wc-' prefix if present.
-        $normalized_status = str_replace('wc-', '', $current_status);
-
-        if (!in_array( $normalized_status, $sync_statuses, true )) {
+        if (!$this->should_trigger_status_event($current_status)) {
             $this->log('Order status not in sync list: ' . $current_status . ' for order ' . $order->get_id());
             return false;
         }
@@ -1124,16 +1278,12 @@ class ActiveTrail_Order_Handler
             $order_id = $order->get_id();
 
             // Check if order should be synced.
-            $settings = ActiveTrail_Settings::get_all();
-            $sync_statuses = $settings['order_statuses'] ?? array('completed');
             $current_status = $order->get_status();
-
-            // Ensure status comparison works correctly by removing 'wc-' prefix if present.
-            $normalized_status = str_replace('wc-', '', $current_status);
-
-            if (!in_array( $normalized_status, $sync_statuses, true )) {
+            if (!$this->should_trigger_status_event($current_status)) {
                 continue;
             }
+            
+            $settings = ActiveTrail_Settings::get_all();
 
             // Check consent if required.
             if ($settings['enable_checkout_consent'] ?? false) {

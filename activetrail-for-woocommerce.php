@@ -3,7 +3,7 @@
  * Plugin Name: ActiveTrail for WooCommerce
  * Plugin URI: https://wordpress.org/plugins/activetrail-for-woocommerce/
  * Description: Integrate WooCommerce store with ActiveTrail API for marketing automation, customer sync, and dynamic coupons.
- * Version: 1.0.0
+ * Version: 1.0.3
  * Author: ActiveTrail
  * Author URI: https://www.activetrail.com
  * Text Domain: activetrail-for-woocommerce
@@ -1819,20 +1819,59 @@ function activetrail_wc_activate() {
 
     // Set default options.
     $default_options = array(
-        'api_key' => '',
-        'group_id' => '',
-        'order_statuses' => array('completed'),
-        'enable_checkout_consent' => true,
-        'consent_text' => 'I agree to receive marketing emails', // Will be translated when displayed
+        'api_key'                   => '',
+        'group_id'                  => '',
+        'order_statuses'            => array( 'completed' ),
+        'enable_checkout_consent'   => true,
+        'consent_text'              => 'I agree to receive marketing emails', // Will be translated when displayed
+        'consent_checked_by_default' => false,
+        'consent_required'          => false,
         'enable_registration_consent' => false,
-        'sync_without_consent' => false,
+        'sync_without_consent'      => false,
     );
 
-    add_option('activetrail_wc_settings', $default_options);
+    add_option( 'activetrail_wc_settings', $default_options );
     
-    // Create custom database table for tracking if needed.
+    // Create or update custom database tables and store DB schema version.
     activetrail_wc_create_tables();
+    update_option( 'activetrail_wc_db_version', ACTIVETRAIL_WC_VERSION );
 }
+
+/**
+ * Ensure database tables are up to date on plugin load.
+ *
+ * This runs on existing installations as well (not רק בהפעלה ראשונה),
+ * ומפעיל שוב את dbDelta אם גרסת הסכמה השתנתה – כך מתווספות עמודות חדשות
+ * כמו sync_attempts, בלי לאבד נתונים, בכל סביבה שבה מתקינים או מעדכנים את התוסף.
+ */
+function activetrail_wc_maybe_update_tables() {
+    $installed_version = get_option( 'activetrail_wc_db_version' );
+
+    if ( $installed_version === ACTIVETRAIL_WC_VERSION ) {
+        return;
+    }
+
+    // (Re)create/upgrade tables – dbDelta יוסיף רק מה שחסר.
+    activetrail_wc_create_tables();
+
+    update_option( 'activetrail_wc_db_version', ACTIVETRAIL_WC_VERSION );
+}
+// Run after plugins_loaded so של־$wpdb יש את כל המידע, אבל לפני שאנחנו מתחילים להשתמש בטבלאות.
+add_action( 'plugins_loaded', 'activetrail_wc_maybe_update_tables', 20 );
+
+/**
+ * One-time clear of old 2-arg debounced cart sync cron events.
+ * New code schedules events with 3 args (session_id, snapshot_time, cart_data) so sync works without session.
+ * Run once per site so old scheduled events are removed and only 3-arg events run.
+ */
+function activetrail_wc_clear_legacy_debounced_cron() {
+    if ( get_option( 'activetrail_wc_debounced_cron_v2', '' ) === 'yes' ) {
+        return;
+    }
+    wp_clear_scheduled_hook( 'activetrail_debounced_cart_sync' );
+    update_option( 'activetrail_wc_debounced_cron_v2', 'yes' );
+}
+add_action( 'plugins_loaded', 'activetrail_wc_clear_legacy_debounced_cron', 21 );
 
 /**
  * Schedule plugin cron events
@@ -1860,13 +1899,68 @@ function activetrail_wc_schedule_events() {
 add_action('init', 'activetrail_wc_schedule_events', 20);
 
 /**
+ * Send disconnect API call to ActiveTrail
+ * Helper function for deactivation and uninstall hooks
+ */
+function activetrail_wc_send_disconnect() {
+    // Get API key from settings.
+    require_once ACTIVETRAIL_WC_PLUGIN_DIR . 'includes/settings/class-settings.php';
+    $settings = ActiveTrail_Settings::get_all();
+    $api_key = isset( $settings['api_key'] ) ? $settings['api_key'] : '';
+
+    if ( empty( $api_key ) ) {
+        // No API key, nothing to disconnect.
+        if ( function_exists( 'activetrail_logger' ) ) {
+            // Log explicitly so שנוכל לראות בלוג למה לא נשלח disconnect.
+            activetrail_logger()->info( 'Skip store disconnect: no API key configured', 'SETTINGS' );
+        }
+        return;
+    }
+
+    // Load API client.
+    require_once ACTIVETRAIL_WC_PLUGIN_DIR . 'includes/api/class-activetrail-api-client.php';
+    $api_client = new ActiveTrail_API_Client( $api_key );
+
+    // Log לפני הקריאה בפועל כדי שנדע ש‑deactivate/uninstall ניסה לשלוח disconnect.
+    if ( function_exists( 'activetrail_logger' ) ) {
+        activetrail_logger()->info( 'Attempting store disconnect on plugin deactivation/uninstall', 'SETTINGS' );
+    }
+
+    // Send disconnect call with short timeout (fail silently if it fails).
+    $result = $api_client->disconnect_store();
+
+    // Log תוצאת הקריאה (בלי לחשוף פרטים רגישים).
+    if ( function_exists( 'activetrail_logger' ) ) {
+        $success_flag = ( is_array( $result ) && isset( $result['success'] ) )
+            ? ( $result['success'] ? 'success' : 'failure' )
+            : 'unknown';
+
+        $extra_message = ( is_array( $result ) && ! empty( $result['message'] ) )
+            ? ' | message: ' . $result['message']
+            : '';
+
+        activetrail_logger()->info(
+            'Store disconnect finished with status: ' . $success_flag . $extra_message,
+            'SETTINGS'
+        );
+    }
+
+    // Result is logged internally, we don't need to do anything else here.
+    // Failures are handled silently to avoid blocking admin UX.
+}
+
+/**
  * Plugin deactivation hook
  */
 function activetrail_wc_deactivate() {
+    // Send disconnect API call.
+    activetrail_wc_send_disconnect();
+
     // Clear all scheduled events.
     wp_clear_scheduled_hook('activetrail_sync_abandoned_carts');
     wp_clear_scheduled_hook('activetrail_process_event_queue');
     wp_clear_scheduled_hook('activetrail_clean_expired_coupons');
+    wp_clear_scheduled_hook('activetrail_debounced_cart_sync');
 }
 
 /**

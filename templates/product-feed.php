@@ -36,8 +36,8 @@ if ( $activetrail_logger ) {
 
 // Initialize the feed generator
 if ( ! class_exists( 'ActiveTrail_Product_Feed_Generator' ) ) {
-	if ( $logger ) {
-		$logger->product_feed(
+	if ( $activetrail_logger ) {
+		$activetrail_logger->product_feed(
 			'📦 Loading Product Feed Generator class',
 			ActiveTrail_Logger::LEVEL_DEBUG,
 			array(
@@ -46,8 +46,8 @@ if ( ! class_exists( 'ActiveTrail_Product_Feed_Generator' ) ) {
 		);
 	}
 	require_once ACTIVETRAIL_WC_PLUGIN_DIR . 'includes/class-product-feed-generator.php';
-} elseif ( $logger ) {
-		$logger->product_feed( '✅ Product Feed Generator class already loaded', ActiveTrail_Logger::LEVEL_DEBUG );
+} elseif ( $activetrail_logger ) {
+	$activetrail_logger->product_feed( '✅ Product Feed Generator class already loaded', ActiveTrail_Logger::LEVEL_DEBUG );
 }
 
 if ( $activetrail_logger ) {
@@ -131,8 +131,8 @@ try {
 		$GLOBALS['activetrail_feed_output'] = $activetrail_feed_content;
 	}
 
-	if ( $logger ) {
-		$logger->product_feed(
+	if ( $activetrail_logger ) {
+		$activetrail_logger->product_feed(
 			'🎉 Feed template completed successfully',
 			ActiveTrail_Logger::LEVEL_INFO,
 			array(
@@ -141,8 +141,8 @@ try {
 		);
 	}
 } catch ( Exception $e ) {
-	if ( $logger ) {
-		$logger->product_feed(
+	if ( $activetrail_logger ) {
+		$activetrail_logger->product_feed(
 			'💥 Exception occurred during feed generation',
 			ActiveTrail_Logger::LEVEL_ERROR,
 			array(

@@ -217,14 +217,13 @@ class ActiveTrail_Event_Handler {
 			return;
 		}
 
-		// Check if 'data' key exists before accessing it
-		if ( ! isset( $removed_item['data'] ) || ! $removed_item['data'] ) {
-			$this->log( 'Failed to track remove from cart: product data missing for key ' . $cart_item_key, 'warning' );
-			return;
+		$product = isset( $removed_item['data'] ) && $removed_item['data'] ? $removed_item['data'] : null;
+		// Fallback: WooCommerce may not always put the product object in removed_cart_contents (e.g. session storage).
+		if ( ! $product && ! empty( $removed_item['product_id'] ) ) {
+			$product = wc_get_product( ! empty( $removed_item['variation_id'] ) ? $removed_item['variation_id'] : $removed_item['product_id'] );
 		}
-
-		$product = $removed_item['data'];
-		if ( ! $product ) {
+		if ( ! $product || ! is_a( $product, 'WC_Product' ) ) {
+			$this->log( 'Failed to track remove from cart: product data missing for key ' . $cart_item_key, 'warning' );
 			return;
 		}
 

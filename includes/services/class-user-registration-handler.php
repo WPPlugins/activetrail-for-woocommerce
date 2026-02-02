@@ -93,11 +93,14 @@ class ActiveTrail_User_Registration_Handler {
 		$consent_text = ! empty( $settings['consent_text'] )
 			? $settings['consent_text']
 			: esc_html__( 'I agree to receive marketing emails', 'activetrail-for-woocommerce' );
+
+		// When "Marketing consent checked by default" is enabled, render the checkbox as checked.
+		$checked_by_default = ! empty( $settings['consent_checked_by_default'] );
 		?>
 		<p class="woocommerce-form-row form-row">
 			<label class="woocommerce-form__label woocommerce-form__label-for-checkbox woocommerce-form-login__rememberme">
 				<input class="woocommerce-form__input woocommerce-form__input-checkbox" name="activetrail_registration_consent"
-					type="checkbox" id="activetrail_registration_consent" value="1" />
+					type="checkbox" id="activetrail_registration_consent" value="1" <?php checked( $checked_by_default, true ); ?> />
 				<?php echo esc_html( $consent_text ); ?>
 			</label>
 		</p>
@@ -210,7 +213,17 @@ class ActiveTrail_User_Registration_Handler {
 		if ( ! isset( $settings['enable_registration_consent'] ) || ! $settings['enable_registration_consent'] ) {
 			return;
 		}
-		// Consent is optional for now. Can be made required later.
+		if ( empty( $settings['consent_required'] ) ) {
+			return;
+		}
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Registration form context
+		$consent = isset( $_POST['activetrail_registration_consent'] ) ? sanitize_text_field( wp_unslash( $_POST['activetrail_registration_consent'] ) ) : '';
+		if ( empty( $consent ) ) {
+			$errors->add(
+				'activetrail_consent_required',
+				__( 'You must approve marketing emails in order to continue.', 'activetrail-for-woocommerce' )
+			);
+		}
 	}
 
 	/**
@@ -282,11 +295,10 @@ class ActiveTrail_User_Registration_Handler {
 				$existing_contact_check = $this->api_client->get_customer_by_email( $user->user_email );
 
 				if ( ! is_wp_error( $existing_contact_check ) && ! empty( $existing_contact_check['exists'] ) ) {
-					// Contact already exists (likely a guest contact from checkout).
-					// Don't create duplicate - the existing contact will be used.
-					$existing_external_id = isset( $existing_contact_check['data']['externalId'] )
-						? $existing_contact_check['data']['externalId']
-						: 'unknown';
+					// Contact already exists (likely a guest contact from checkout). data may be array of contacts.
+					$data   = $existing_contact_check['data'];
+					$first  = ( is_array( $data ) && isset( $data[0] ) ) ? $data[0] : $data;
+					$existing_external_id = isset( $first['externalId'] ) ? $first['externalId'] : 'unknown';
 
 					$this->log( 'User registered but contact already exists in ActiveTrail (likely from checkout): ' . $existing_external_id . ' - skipping duplicate creation', 'info' );
 

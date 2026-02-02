@@ -31,6 +31,9 @@ msgstr "שגיאה בהפעלת התוסף"
 msgid "I agree to receive marketing emails"
 msgstr "אני מסכים לקבל מיילים שיווקיים"
 
+msgid "You must approve marketing emails in order to continue."
+msgstr "יש לאשר קבלת מיילים שיווקיים כדי להמשיך."
+
 msgid "Settings"
 msgstr "הגדרות"
 
@@ -94,6 +97,9 @@ msgstr "סטטוסים מסונכרנים"
 msgid "Configure which order statuses should trigger synchronization with ActiveTrail. Custom statuses are automatically detected."
 msgstr "הגדר אילו סטטוסי הזמנות יפעילו סנכרון עם ActiveTrail. סטטוסים מותאמים אישית מזוהים אוטומטית."
 
+msgid "Select which order statuses should trigger events to ActiveTrail. If no statuses are selected, all statuses will be synchronized (backward compatible)."
+msgstr "בחר אילו סטטוסי הזמנות יפעילו אירועים ל-ActiveTrail. אם לא נבחרו סטטוסים, כל הסטטוסים יסונכרנו (תאימות לאחור)."
+
 msgid "All order statuses are automatically synchronized with ActiveTrail. Custom statuses are automatically detected."
 msgstr "כל סטטוסי ההזמנות מסונכרנים אוטומטית עם ActiveTrail. סטטוסים מותאמים אישית מזוהים אוטומטית."
 
@@ -118,6 +124,18 @@ msgstr "טקסט הסכמה"
 msgid "Text displayed next to the consent checkbox."
 msgstr "הטקסט המוצג ליד תיבת ההסכמה."
 
+msgid "Marketing consent checked by default"
+msgstr "אישור דיוור מסומן כברירת מחדל"
+
+msgid "When enabled, the marketing consent checkbox is checked by default on checkout and registration."
+msgstr "כשמופעל, תיבת הסימון לאישור דיוור מסומנת כברירת מחדל בדף התשלום ובהרשמה."
+
+msgid "Marketing consent is required to continue"
+msgstr "נדרש לאשר דיוור כדי להמשיך"
+
+msgid "When enabled, the user must check the marketing consent checkbox to complete checkout or registration."
+msgstr "כשמופעל, המשתמש חייב לסמן את תיבת אישור הדיוור כדי להשלים תשלום או הרשמה."
+
 msgid "Enable Registration Consent"
 msgstr "הפעל אישור דיוור בהרשמה"
 
@@ -132,6 +150,10 @@ msgstr "הפעל מעקב עגלת קניות"
 
 msgid "Track abandoned carts and send data to ActiveTrail"
 msgstr "עקוב אחר עגלות נטושות ושלח נתונים ל-ActiveTrail"
+
+# New description for cart change tracking
+msgid "Track cart changes and send data to ActiveTrail"
+msgstr "עקוב אחר שינויים בעגלה ושלח נתונים ל-ActiveTrail"
 
 msgid "Cart Abandonment Time"
 msgstr "זמן נטישת עגלה"
@@ -154,11 +176,17 @@ msgstr "כותרת הפיד"
 msgid "Title for the product feed."
 msgstr "כותרת For פיד המוצרים."
 
+msgid "Product feed title."
+msgstr "כותרת פיד המוצרים"
+
 msgid "Feed Description"
 msgstr "תיאור הפיד"
 
 msgid "Description for the product feed."
 msgstr "תיאור For פיד המוצרים."
+
+msgid "Product feed description."
+msgstr "תיאור פיד המוצרים"
 
 msgid "Debug Settings"
 msgstr "הגדרות דיבוג"
@@ -305,6 +333,24 @@ msgstr "הזמנות שבוטלו/נכשלו"
 
 msgid "Custom Statuses"
 msgstr "סטטוסים מותאמים"
+
+msgid "Pending"
+msgstr "ממתין"
+
+msgid "Processing"
+msgstr "בטיפול"
+
+msgid "On Hold"
+msgstr "בהשהייה"
+
+msgid "Completed"
+msgstr "הושלם"
+
+msgid "Cancelled"
+msgstr "בוטל"
+
+msgid "Refunded"
+msgstr "הוחזר"
 
 msgid "Custom"
 msgstr "מותאם"

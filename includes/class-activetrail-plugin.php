@@ -110,6 +110,9 @@ class ActiveTrail_Plugin {
 		// Load API client.
 		require_once ACTIVETRAIL_WC_PLUGIN_DIR . 'includes/api/class-activetrail-api-client.php';
 
+		// Load helpers (before services that use them).
+		require_once ACTIVETRAIL_WC_PLUGIN_DIR . 'includes/helpers/class-activetrail-consent-helper.php';
+
 		// Load service handlers.
 		require_once ACTIVETRAIL_WC_PLUGIN_DIR . 'includes/services/class-order-handler.php';
 		require_once ACTIVETRAIL_WC_PLUGIN_DIR . 'includes/services/class-cart-handler.php';
@@ -148,7 +151,11 @@ class ActiveTrail_Plugin {
 		add_action( 'wp_ajax_activetrail_get_debug_info', array( $this, 'ajax_get_debug_info' ) );
 
 		// Product feed endpoint.
+		// 1) מוסיפים rewrite rules ל-/activetrail-feed.xml ו-/activetrail-feed.json
+		// 2) רושמים query var בשם activetrail_feed כדי ש-WordPress לא יזרוק אותו
+		// 3) ב-template_redirect בודקים את ה-query var ומחזירים XML/JSON בפועל.
 		add_action( 'init', array( $this, 'add_feed_endpoint' ) );
+		add_filter( 'query_vars', array( $this, 'add_feed_query_var' ) );
 		add_action( 'template_redirect', array( $this, 'handle_feed_request' ) );
 
 		// Product sync hooks.
@@ -242,13 +249,15 @@ class ActiveTrail_Plugin {
 				true
 			);
 
-			// Localize script to provide ajaxurl.
+			// Localize script to provide ajaxurl and consent validation params.
 			wp_localize_script(
 				'activetrail-ajax',
 				'activetrail_params',
 				array(
-					'ajaxurl' => admin_url( 'admin-ajax.php' ),
-					'nonce'   => wp_create_nonce( 'activetrail_nonce' ),
+					'ajaxurl'                 => admin_url( 'admin-ajax.php' ),
+					'nonce'                   => wp_create_nonce( 'activetrail_nonce' ),
+					'consent_required'         => false,
+					'consent_required_message' => __( 'You must approve marketing emails in order to continue.', 'activetrail-for-woocommerce' ),
 				)
 			);
 
@@ -439,6 +448,20 @@ class ActiveTrail_Plugin {
 	}
 
 	/**
+	 * Register custom query var for feed endpoint
+	 *
+	 * Without this, WordPress מתעלם מ-activetrail_feed וה-URL /activetrail-feed.xml
+	 * פשוט יטען את עמוד הבית במקום את הקטלוג.
+	 *
+	 * @param array $vars Existing public query vars.
+	 * @return array
+	 */
+	public function add_feed_query_var( $vars ) {
+		$vars[] = 'activetrail_feed';
+		return $vars;
+	}
+
+	/**
 	 * Add product feed endpoint
 	 */
 	public function add_feed_endpoint() {
@@ -461,16 +484,38 @@ class ActiveTrail_Plugin {
 	public function handle_feed_request() {
 		$feed_type = get_query_var( 'activetrail_feed' );
 
-		if ( $feed_type ) {
-			require_once ACTIVETRAIL_WC_PLUGIN_DIR . 'templates/product-feed.php';
-			$feed = new ActiveTrail_Product_Feed();
+		if ( ! $feed_type ) {
+			return;
+		}
 
-			if ( $feed_type === 'xml' ) {
-				$feed->generate_xml_feed();
-			} elseif ( $feed_type === 'json' ) {
-				$feed->generate_json_feed();
-			}
+		// Use the unified Product Feed Generator directly for this pretty URL endpoint.
+		// כאן אנחנו לא משתמשים במפתח גישה (key), זה feed "גלוי" שמיועד בעיקר לחיבור מול ActiveTrail.
+		require_once ACTIVETRAIL_WC_PLUGIN_DIR . 'includes/class-product-feed-generator.php';
 
+		$generator = new ActiveTrail_Product_Feed_Generator();
+
+		if ( $feed_type === 'xml' ) {
+			$xml = $generator->generate_google_xml();
+
+			// כותרות מתאימות לקטלוג XML.
+			header( 'Content-Type: application/xml; charset=utf-8' );
+			header( 'Cache-Control: no-cache, must-revalidate' );
+			header( 'Expires: Sat, 26 Jul 1997 05:00:00 GMT' );
+
+			// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- XML feed content must be output as-is.
+			echo $xml;
+			exit;
+		}
+
+		if ( $feed_type === 'json' ) {
+			$json = $generator->generate_facebook_json();
+
+			header( 'Content-Type: application/json; charset=utf-8' );
+			header( 'Cache-Control: no-cache, must-revalidate' );
+			header( 'Expires: Sat, 26 Jul 1997 05:00:00 GMT' );
+
+			// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- JSON feed content must be output as-is.
+			echo $json;
 			exit;
 		}
 	}
@@ -491,42 +536,35 @@ class ActiveTrail_Plugin {
 			? $settings['consent_text']
 			: esc_html__( 'I agree to receive marketing emails', 'activetrail-for-woocommerce' );
 
+		// Default checked when "Marketing consent checked by default" is enabled.
+		$default_checked = ! empty( $settings['consent_checked_by_default'] ) ? 1 : 0;
+
 		$fields['billing']['activetrail_consent'] = array(
 			'type'     => 'checkbox',
 			'label'    => $consent_text,
 			'required' => false,
 			'class'    => array( 'form-row-wide' ),
 			'priority' => 120,
-			'default'  => 0, // Explicitly set default to unchecked
+			'default'  => $default_checked,
 		);
 
 		return $fields;
 	}
 
 	/**
-	 * Validate checkout consent
+	 * Validate checkout consent (consent is optional – no blocking).
 	 */
 	public function validate_checkout_consent() {
-		// Only validate on actual checkout, not in admin.
-		if ( is_admin() ) {
-			return;
-		}
-
-		// Only validate if we're actually processing a checkout.
-        // phpcs:ignore WordPress.Security.NonceVerification.Missing -- WooCommerce checkout form handles nonce verification
-		if ( ! isset( $_POST['woocommerce_checkout_place_order'] ) && ! isset( $_POST['woocommerce_checkout_update_totals'] ) ) {
-			return;
-		}
-
-		// Validation logic if needed in the future.
+		// Consent is not required for checkout; no validation.
+		return;
 	}
 
 	/**
 	 * Remove optional text from consent field
 	 */
 	public function remove_optional_text_from_consent_field( $field, $key, $args, $value ) {
-		// Only modify the consent field.
-		if ( $key === 'activetrail_consent' ) {
+		// Only modify the consent field (key may be activetrail_consent or billing_activetrail_consent).
+		if ( $key === 'activetrail_consent' || $key === 'billing_activetrail_consent' || strpos( $key, 'activetrail_consent' ) !== false ) {
 			// Remove the optional text span and any surrounding spaces/nbsp (works for any language).
 			$field = preg_replace( '/&nbsp;?\s*<span class="optional">.*?<\/span>/', '', $field );
 
@@ -546,11 +584,9 @@ class ActiveTrail_Plugin {
 			return;
 		}
 
-		// Check if consent checkbox was checked.
-        // phpcs:ignore WordPress.Security.NonceVerification.Missing -- WooCommerce checkout form handles nonce verification
-        // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Checkbox value, sanitized when used
-        // phpcs:ignore WordPress.Security.NonceVerification.Missing -- WooCommerce checkout form handles nonce verification
-		if ( isset( $_POST['activetrail_consent'] ) && sanitize_text_field( wp_unslash( $_POST['activetrail_consent'] ) ) ) {
+		// Check if consent checkbox was checked (supports activetrail_consent and billing_activetrail_consent).
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- WooCommerce checkout form handles nonce verification
+		if ( ActiveTrail_Consent_Helper::has_consent_from_data( $_POST ) ) {
 			// Store consent in order meta.
 			update_post_meta( $order_id, '_activetrail_consent', 'yes' );
 

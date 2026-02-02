@@ -31,6 +31,9 @@ msgstr "Error de activación del plugin"
 msgid "I agree to receive marketing emails"
 msgstr "Acepto recibir correos electrónicos de marketing"
 
+msgid "You must approve marketing emails in order to continue."
+msgstr "Debe aprobar los correos de marketing para continuar."
+
 msgid "Settings"
 msgstr "Configuración"
 
@@ -94,6 +97,9 @@ msgstr "Estados sincronizados"
 msgid "Configure which order statuses should trigger synchronization with ActiveTrail. Custom statuses are automatically detected."
 msgstr "Configure qué estados de pedido deben activar la sincronización con ActiveTrail. Los estados personalizados se detectan automáticamente."
 
+msgid "Select which order statuses should trigger events to ActiveTrail. If no statuses are selected, all statuses will be synchronized (backward compatible)."
+msgstr "Seleccione qué estados de pedido deben activar eventos a ActiveTrail. Si no se selecciona ningún estado, todos se sincronizarán (compatible con versiones anteriores)."
+
 msgid "All order statuses are automatically synchronized with ActiveTrail. Custom statuses are automatically detected."
 msgstr "Todos los estados de pedido se sincronizan automáticamente con ActiveTrail. Los estados personalizados se detectan automáticamente."
 
@@ -121,6 +127,18 @@ msgstr "Texto a mostrar en la casilla de consentimiento"
 msgid "Text displayed next to the consent checkbox."
 msgstr "Texto mostrado junto a la casilla de consentimiento"
 
+msgid "Marketing consent checked by default"
+msgstr "Consentimiento de marketing marcado por defecto"
+
+msgid "When enabled, the marketing consent checkbox is checked by default on checkout and registration."
+msgstr "Cuando está activado, la casilla de consentimiento de marketing se marca por defecto en el pago y en el registro."
+
+msgid "Marketing consent is required to continue"
+msgstr "Se requiere el consentimiento de marketing para continuar"
+
+msgid "When enabled, the user must check the marketing consent checkbox to complete checkout or registration."
+msgstr "Cuando está activado, el usuario debe marcar la casilla de consentimiento de marketing para completar el pago o el registro."
+
 msgid "Enable Registration Consent"
 msgstr "Habilitar consentimiento de registro"
 
@@ -135,6 +153,10 @@ msgstr "Habilitar seguimiento del carrito"
 
 msgid "Track abandoned carts and send recovery emails"
 msgstr "Rastrear carritos abandonados y enviar correos de recuperación"
+
+# New description for cart change tracking
+msgid "Track cart changes and send data to ActiveTrail"
+msgstr "Rastrear cambios en el carrito y enviar datos a ActiveTrail"
 
 msgid "Cart Abandonment Time"
 msgstr "Tiempo de abandono del carrito"

@@ -8,6 +8,11 @@
 (function ($) {
 	'use strict';
 
+	// Ensure activetrail_params exists (localized by PHP; fallback if script loads in unexpected context).
+	if ( typeof activetrail_params === 'undefined' ) {
+		window.activetrail_params = { ajaxurl: '', nonce: '', consent_required: false, consent_required_message: '' };
+	}
+
 	// Make ajaxurl available to our scripts
 	window.ajaxurl = activetrail_params.ajaxurl;
 

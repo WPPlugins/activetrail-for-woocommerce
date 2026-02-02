@@ -44,12 +44,22 @@ class ActiveTrail_Cart_Handler {
 	}
 
 	/**
-	 * Handle cart updated event
+	 * Check if cart tracking is enabled
+	 *
+	 * @return bool True if cart tracking is enabled.
+	 */
+	private function is_cart_tracking_enabled() {
+		$settings = ActiveTrail_Settings::get_all();
+		return isset( $settings['enable_cart_tracking'] ) && $settings['enable_cart_tracking'];
+	}
+
+	/**
+	 * Handle cart updated event (legacy/unused).
+	 * Must not be hooked for cart add/remove debounce flow: debounce is timer-only and does not use this throttle.
 	 */
 	public function handle_cart_updated() {
 		// Check if cart tracking is enabled.
-		$settings = ActiveTrail_Settings::get_all();
-		if ( ! isset( $settings['enable_cart_tracking'] ) || ! $settings['enable_cart_tracking'] ) {
+		if ( ! $this->is_cart_tracking_enabled() ) {
 			return;
 		}
 
@@ -102,6 +112,9 @@ class ActiveTrail_Cart_Handler {
 
 		// Scheduled event for abandoned cart sync.
 		add_action( 'activetrail_sync_abandoned_carts', array( $this, 'sync_abandoned_carts' ) );
+		
+		// Debounced cart sync event.
+		add_action( 'activetrail_debounced_cart_sync', array( $this, 'handle_debounced_cart_sync' ) );
 	}
 
 	/**
@@ -115,6 +128,10 @@ class ActiveTrail_Cart_Handler {
 	 * @param array  $cart_item_data Cart item data.
 	 */
 	public function handle_add_to_cart( $cart_item_key, $product_id, $quantity, $variation_id, $variation, $cart_item_data ) {
+		// Check if cart tracking is enabled.
+		if ( ! $this->is_cart_tracking_enabled() ) {
+			return;
+		}
 
 		// Track cart update.
 		$this->track_cart_update();
@@ -127,6 +144,10 @@ class ActiveTrail_Cart_Handler {
 	 * @param WC_Cart $cart Cart object.
 	 */
 	public function handle_cart_item_removed( $cart_item_key, $cart ) {
+		// Check if cart tracking is enabled.
+		if ( ! $this->is_cart_tracking_enabled() ) {
+			return;
+		}
 
 		// Track cart update.
 		$this->track_cart_update();
@@ -139,6 +160,10 @@ class ActiveTrail_Cart_Handler {
 	 * @param WC_Cart $cart Cart object.
 	 */
 	public function handle_cart_item_restored( $cart_item_key, $cart ) {
+		// Check if cart tracking is enabled.
+		if ( ! $this->is_cart_tracking_enabled() ) {
+			return;
+		}
 
 		// Track cart update.
 		$this->track_cart_update();
@@ -153,6 +178,10 @@ class ActiveTrail_Cart_Handler {
 	 * @param WC_Cart $cart          Cart object.
 	 */
 	public function handle_cart_quantity_update( $cart_item_key, $quantity, $old_quantity, $cart ) {
+		// Check if cart tracking is enabled.
+		if ( ! $this->is_cart_tracking_enabled() ) {
+			return;
+		}
 
 		// Track cart update.
 		$this->track_cart_update();
@@ -172,6 +201,10 @@ class ActiveTrail_Cart_Handler {
 	 * @param int $product_id Product ID.
 	 */
 	public function handle_ajax_cart_update( $product_id ) {
+		// Check if cart tracking is enabled.
+		if ( ! $this->is_cart_tracking_enabled() ) {
+			return;
+		}
 
 		// Track cart update.
 		$this->track_cart_update();
@@ -234,6 +267,11 @@ class ActiveTrail_Cart_Handler {
 	 * @param string $email Customer email.
 	 */
 	private function trigger_cart_sync_with_email( $email ) {
+		// Check if cart tracking is enabled.
+		if ( ! $this->is_cart_tracking_enabled() ) {
+			return;
+		}
+
 		if ( ! WC()->cart || WC()->cart->is_empty() ) {
 			return;
 		}
@@ -250,12 +288,7 @@ class ActiveTrail_Cart_Handler {
 		// Store updated cart data.
 		$this->store_cart_data( $session_id, $cart_data );
 
-		if ( $this->should_throttle_cart_update( $session_id, $cart_data ) ) {
-			$this->log( 'Checkout cart sync throttled for session: ' . $session_id, 'debug' );
-			return;
-		}
-
-		// Sync to ActiveTrail.
+		// Sync to ActiveTrail ללא ת׳רוטלינג גלובלי – שינוי בצ'קאאוט הוא גם שינוי עגלה לגיטימי.
 		$result = $this->sync_cart( $cart_data );
 
 		if ( is_array( $result ) && ! empty( $result['success'] ) ) {
@@ -298,6 +331,12 @@ class ActiveTrail_Cart_Handler {
 	 * Track cart update
 	 */
 	private function track_cart_update() {
+		// Check if cart tracking is enabled.
+		if ( ! $this->is_cart_tracking_enabled() ) {
+			$this->log( 'track_cart_update skipped - cart tracking disabled', 'debug' );
+			return;
+		}
+
 		if ( ! WC()->cart || WC()->cart->is_empty() ) {
 			$this->log( 'track_cart_update called but cart is empty, skipping', 'debug' );
 			return;
@@ -313,41 +352,254 @@ class ActiveTrail_Cart_Handler {
 			return;
 		}
 
+		// Debounce is timer-only: we do not check "last sync" or throttle here; every change schedules a new 10s event.
+		// Capture the time of this specific change - used to create a distinct
+		// snapshot and a distinct debounced event for this change.
+		$snapshot_time = time();
+
 		$cart_data = $this->prepare_cart_data();
 
-		$this->log( 'track_cart_update called with cart data: ' . wp_json_encode( $cart_data ), 'debug' );
+		// Only log cart data in debug mode if explicitly needed (too verbose for normal operation).
+		// $this->log( 'track_cart_update called with cart data: ' . wp_json_encode( $cart_data ), 'debug' );
 
+		// Store a cart snapshot for this specific change. We keep one snapshot per change,
+		// keyed by its timestamp, so שכל שינוי יקבל איוונט נפרד אחרי 10 שניות.
+		$this->store_cart_snapshot_for_debounce( $session_id, $cart_data, $snapshot_time );
+
+		// Store cart_data in a transient so cron can load it without relying on cron args
+		// (WordPress cron often drops or truncates large 3rd argument when serializing).
+		$transient_key = 'activetrail_debounced_cart_' . $session_id . '_' . $snapshot_time;
+		set_transient( $transient_key, $cart_data, 15 * MINUTE_IN_SECONDS );
+
+		// Schedule with only 2 args so cron storage never drops payload; callback loads from transient.
+		wp_schedule_single_event(
+			$snapshot_time + 10,
+			'activetrail_debounced_cart_sync',
+			array( $session_id, $snapshot_time )
+		);
+	}
+
+	/**
+	 * Store cart snapshot for debounced sync
+	 *
+	 * @param string $session_id Session ID.
+	 * @param array  $cart_data  Cart data.
+	 * @param int    $timestamp  Snapshot timestamp (per change).
+	 */
+	private function store_cart_snapshot_for_debounce( $session_id, $cart_data, $timestamp ) {
+		$user_id = get_current_user_id();
+		
+		if ( $user_id > 0 ) {
+			// Logged-in user: store a list of snapshots in user_meta, keyed by timestamp.
+			$meta_key  = '_activetrail_cart_snapshot_' . $session_id;
+			$snapshots = get_user_meta( $user_id, $meta_key, true );
+
+			if ( ! is_array( $snapshots ) ) {
+				$snapshots = array();
+			}
+
+			$snapshots[ $timestamp ] = array(
+				'cart_data' => $cart_data,
+				'timestamp' => $timestamp,
+			);
+
+			update_user_meta( $user_id, $meta_key, $snapshots );
+		} else {
+			// Guest user: store a list of snapshots in WooCommerce session.
+			if ( WC()->session ) {
+				$snapshots = WC()->session->get( 'activetrail_cart_snapshots' );
+
+				if ( ! is_array( $snapshots ) ) {
+					$snapshots = array();
+				}
+
+				$snapshots[ $timestamp ] = array(
+					'cart_data' => $cart_data,
+					'timestamp' => $timestamp,
+				);
+
+				WC()->session->set( 'activetrail_cart_snapshots', $snapshots );
+			}
+		}
+		
+		// Also store in database for abandoned cart tracking.
 		$this->store_cart_data( $session_id, $cart_data );
+	}
 
-		// Check if we should throttle cart updates (skips identical snapshots).
-		// Also allow send if email newly added (compare stored cart email).
-		$should_throttle = $this->should_throttle_cart_update( $session_id, $cart_data );
-
-		if ( $should_throttle ) {
-			$this->log( 'Cart update throttled or duplicate snapshot skipped for session: ' . $session_id, 'debug' );
+	/**
+	 * Handle debounced cart sync (called by WP-Cron after 10 seconds)
+	 *
+	 * @param string     $session_id           Session ID.
+	 * @param int|array  $snapshot_time_or_data Snapshot timestamp (per change) OR cart_data array (newer scheduler).
+	 * @param array|null $maybe_cart_data     Optional cart_data when scheduled with three args.
+	 */
+	public function handle_debounced_cart_sync( $session_id, $snapshot_time_or_data = 0, $maybe_cart_data = null ) {
+		// Check if cart tracking is enabled.
+		if ( ! $this->is_cart_tracking_enabled() ) {
+			$this->log( 'Debounced cart sync skipped - cart tracking disabled', 'debug' );
 			return;
 		}
 
+		$snapshot_time = is_numeric( $snapshot_time_or_data ) ? (int) $snapshot_time_or_data : 0;
+
+		// Resolve cart_data: (1) 3rd arg, (2) transient (we always schedule with 2 args + transient now), (3) 2nd arg as array (legacy), (4) user_meta/session/DB below.
+		$cart_data = null;
+		if ( func_num_args() >= 3 && is_array( $maybe_cart_data ) && ! empty( $maybe_cart_data ) ) {
+			$cart_data = $maybe_cart_data;
+			$this->log( 'Debounced cart sync using direct cart_data payload (3rd arg) for session: ' . $session_id, 'debug' );
+		}
+		if ( $cart_data === null && $snapshot_time > 0 ) {
+			$transient_key = 'activetrail_debounced_cart_' . $session_id . '_' . $snapshot_time;
+			$from_transient = get_transient( $transient_key );
+			if ( is_array( $from_transient ) && ! empty( $from_transient ) ) {
+				$cart_data = $from_transient;
+				delete_transient( $transient_key );
+				$this->log( 'Debounced cart sync using transient payload for session: ' . $session_id, 'debug' );
+			}
+		}
+		if ( $cart_data === null && is_array( $snapshot_time_or_data ) && ! empty( $snapshot_time_or_data ) ) {
+			$cart_data = $snapshot_time_or_data;
+			$this->log( 'Debounced cart sync using direct cart_data payload (2nd arg) for session: ' . $session_id, 'debug' );
+		}
+
+		// If we already have cart data from the event payload, we can skip reading from session/user_meta.
+		if ( is_array( $cart_data ) && ! empty( $cart_data ) ) {
+			// Always require a valid email to sync cart - don't create placeholder contacts.
+			if ( empty( $cart_data['customer_email'] ) || strpos( $cart_data['customer_email'], '@cart.placeholder' ) !== false ) {
+				$this->log( 'Debounced cart sync (direct payload) skipped - valid customer email is required', 'debug' );
+				return;
+			}
+
+			// When the timer fires we always send this snapshot; we do not skip based on last sync time.
+			$this->log( 'Sending debounced cart sync (direct payload) for session: ' . $session_id, 'info' );
+
+			$result = $this->sync_cart( $cart_data );
+
+			if ( is_array( $result ) && ! empty( $result['success'] ) ) {
+				$this->update_last_cart_sync_time( $session_id );
+				$this->log( 'Debounced cart sync (direct payload) successful for session: ' . $session_id, 'info' );
+			} else {
+				$this->log( 'Debounced cart sync (direct payload) failed for session: ' . $session_id . ' with result: ' . wp_json_encode( $result ), 'error' );
+			}
+
+			return;
+		}
+
+		// Backward‑compatible path: no cart_data from payload/transient, try user/session snapshots then DB.
+		// In cron there is no logged-in user; for logged-in users session_id is the user ID, so use it for user_meta lookup.
+		$user_id_for_snapshot = ( get_current_user_id() > 0 ) ? get_current_user_id() : ( is_numeric( $session_id ) ? (int) $session_id : 0 );
+		$snapshots = null;
+
+		// Retrieve stored cart snapshots collection.
+		if ( $user_id_for_snapshot > 0 ) {
+			// Logged-in user (or cron with numeric session_id = user ID): get from user_meta.
+			$snapshots = get_user_meta( $user_id_for_snapshot, '_activetrail_cart_snapshot_' . $session_id, true );
+		} else {
+			// Guest user: get from WooCommerce session (null in cron).
+			if ( WC()->session ) {
+				$snapshots = WC()->session->get( 'activetrail_cart_snapshots' );
+			}
+		}
+
+		if ( empty( $snapshots ) || ! is_array( $snapshots ) ) {
+			// Third fallback: load cart from database by session_id.
+			global $wpdb;
+			$table_name = $wpdb->prefix . 'activetrail_cart_tracking';
+			$table      = esc_sql( $table_name );
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
+			$cart_record = $wpdb->get_row(
+				$wpdb->prepare(
+					"SELECT * FROM {$table} WHERE session_id = %s ORDER BY updated_at DESC LIMIT 1", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is whitelisted (prefix + literal).
+					$session_id
+				)
+			);
+			if ( $cart_record && ! empty( $cart_record->cart_data ) ) {
+				$cart_data = json_decode( $cart_record->cart_data, true );
+				if ( is_array( $cart_data ) ) {
+					$cart_data = activetrail_wc_sanitize_array( $cart_data );
+				}
+				if ( ! isset( $cart_data['session_id'] ) || empty( $cart_data['session_id'] ) ) {
+					$cart_data['session_id'] = $cart_record->session_id;
+				}
+				if ( ! isset( $cart_data['customer_email'] ) || empty( $cart_data['customer_email'] ) ) {
+					$cart_data['customer_email'] = $cart_record->email;
+				}
+				if ( ! empty( $cart_data['items'] ) && ! empty( $cart_data['customer_email'] ) && strpos( $cart_data['customer_email'], '@cart.placeholder' ) === false ) {
+					$this->log( 'Debounced cart sync using DB fallback for session: ' . $session_id, 'debug' );
+					$result = $this->sync_cart( $cart_data );
+					if ( is_array( $result ) && ! empty( $result['success'] ) ) {
+						$this->update_last_cart_sync_time( $session_id );
+						$this->log( 'Debounced cart sync (DB fallback) successful for session: ' . $session_id, 'info' );
+					} else {
+						$this->log( 'Debounced cart sync (DB fallback) failed for session: ' . $session_id . ' with result: ' . wp_json_encode( $result ), 'error' );
+					}
+					return;
+				}
+			}
+			$this->log( 'Debounced cart sync skipped - no snapshots found for session: ' . $session_id, 'debug' );
+			return;
+		}
+		
+		// Pick the snapshot that matches the timestamp we were scheduled with.
+		// If none provided (backward compatibility), fall back to the latest snapshot.
+		if ( $snapshot_time && isset( $snapshots[ $snapshot_time ] ) ) {
+			$snapshot = $snapshots[ $snapshot_time ];
+		} else {
+			// Backward compatible path: use the most recent snapshot.
+			$latest        = end( $snapshots );
+			$snapshot      = $latest;
+			$snapshot_time = isset( $latest['timestamp'] ) ? (int) $latest['timestamp'] : 0;
+		}
+
+		$cart_data = isset( $snapshot['cart_data'] ) ? $snapshot['cart_data'] : null;
+		
+		if ( empty( $cart_data ) ) {
+			$this->log( 'Debounced cart sync skipped - empty cart data for session: ' . $session_id, 'debug' );
+			return;
+		}
+		
 		// Always require a valid email to sync cart - don't create placeholder contacts.
 		if ( empty( $cart_data['customer_email'] ) || strpos( $cart_data['customer_email'], '@cart.placeholder' ) !== false ) {
-			$this->log( 'track_cart_update skipping sync - valid customer email is required', 'debug' );
+			$this->log( 'Debounced cart sync skipped - valid customer email is required', 'debug' );
 			return;
 		}
-
-		$this->log( 'Sending cart sync for session: ' . $session_id, 'info' );
-
+		
+		$this->log( 'Sending debounced cart sync for session: ' . $session_id, 'info' );
+		
 		$result = $this->sync_cart( $cart_data );
-
+		
 		if ( is_array( $result ) && ! empty( $result['success'] ) ) {
 			$this->update_last_cart_sync_time( $session_id );
-			$this->log( 'Cart sync successful for session: ' . $session_id, 'info' );
+			$this->log( 'Debounced cart sync successful for session: ' . $session_id, 'info' );
+			
+			// Clear this specific snapshot after successful sync.
+			if ( isset( $snapshots[ $snapshot_time ] ) ) {
+				unset( $snapshots[ $snapshot_time ] );
+			}
+
+			if ( $user_id_for_snapshot > 0 ) {
+				if ( empty( $snapshots ) ) {
+					delete_user_meta( $user_id_for_snapshot, '_activetrail_cart_snapshot_' . $session_id );
+				} else {
+					update_user_meta( $user_id_for_snapshot, '_activetrail_cart_snapshot_' . $session_id, $snapshots );
+				}
+			} else {
+				if ( WC()->session ) {
+					if ( empty( $snapshots ) ) {
+						WC()->session->set( 'activetrail_cart_snapshots', null );
+					} else {
+						WC()->session->set( 'activetrail_cart_snapshots', $snapshots );
+					}
+				}
+			}
 		} else {
-			$this->log( 'Cart sync failed for session: ' . $session_id . ' with result: ' . wp_json_encode( $result ), 'error' );
+			$this->log( 'Debounced cart sync failed for session: ' . $session_id . ' with result: ' . wp_json_encode( $result ), 'error' );
 		}
 	}
 
 	/**
-	 * Check if cart update should be throttled
+	 * Check if cart update should be throttled.
+	 * Must not be used for debounced cart sync (timer-only): when the debounce timer fires we always send.
 	 * Throttling is session-based: only blocks duplicate snapshots within the same browser session.
 	 * If browser is closed and reopened, it's considered a new session.
 	 *
@@ -486,17 +738,25 @@ class ActiveTrail_Cart_Handler {
 	/**
 	 * Get customer first name and last name
 	 *
+	 * @param string $cart_email Optional cart email to verify against logged-in user email.
 	 * @return array Array with 'first_name' and 'last_name' keys
 	 */
-	private function get_customer_name() {
+	private function get_customer_name( $cart_email = '' ) {
 		$first_name = '';
 		$last_name  = '';
 
-		// Try to get from current user.
+		// Try to get from current user - but only if email matches (to avoid mixing data from different users).
 		if ( is_user_logged_in() ) {
 			$user       = wp_get_current_user();
-			$first_name = $user->first_name;
-			$last_name  = $user->last_name;
+			$user_email = strtolower( trim( $user->user_email ) );
+			
+			// Only use logged-in user data if email matches cart email (or cart email not provided).
+			if ( empty( $cart_email ) || $user_email === strtolower( trim( $cart_email ) ) ) {
+				$first_name = $user->first_name;
+				$last_name  = $user->last_name;
+			} else {
+				$this->log( 'Skipping logged-in user data - email mismatch: user=' . $user_email . ', cart=' . $cart_email, 'debug' );
+			}
 		}
 
 		// Try to get from WooCommerce customer object (billing info).
@@ -546,16 +806,22 @@ class ActiveTrail_Cart_Handler {
 	/**
 	 * Get customer phone number
 	 *
+	 * @param string $cart_email Optional cart email to verify against logged-in user email.
 	 * @return string
 	 */
-	private function get_customer_phone() {
+	private function get_customer_phone( $cart_email = '' ) {
 		$phone = '';
 
-		// Try to get from current user.
+		// Try to get from current user - but only if email matches (to avoid mixing data from different users).
 		if ( is_user_logged_in() ) {
 			$user = wp_get_current_user();
-            // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- Meta query necessary for user data
-			$phone = get_user_meta( $user->ID, 'billing_phone', true );
+			$user_email = strtolower( trim( $user->user_email ) );
+			
+			// Only use logged-in user data if email matches cart email (or cart email not provided).
+			if ( empty( $cart_email ) || $user_email === strtolower( trim( $cart_email ) ) ) {
+				// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- Meta query necessary for user data
+				$phone = get_user_meta( $user->ID, 'billing_phone', true );
+			}
 		}
 
 		// Try to get from WooCommerce customer object (billing info).
@@ -581,19 +847,25 @@ class ActiveTrail_Cart_Handler {
 	/**
 	 * Get customer address
 	 *
+	 * @param string $cart_email Optional cart email to verify against logged-in user email.
 	 * @return string
 	 */
-	private function get_customer_address() {
+	private function get_customer_address( $cart_email = '' ) {
 		$address_1 = '';
 		$address_2 = '';
 
-		// Try to get from current user.
+		// Try to get from current user - but only if email matches (to avoid mixing data from different users).
 		if ( is_user_logged_in() ) {
 			$user = wp_get_current_user();
-            // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- Meta query necessary for user data
-			$address_1 = get_user_meta( $user->ID, 'billing_address_1', true );
-            // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- Meta query necessary for user data
-			$address_2 = get_user_meta( $user->ID, 'billing_address_2', true );
+			$user_email = strtolower( trim( $user->user_email ) );
+			
+			// Only use logged-in user data if email matches cart email (or cart email not provided).
+			if ( empty( $cart_email ) || $user_email === strtolower( trim( $cart_email ) ) ) {
+				// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- Meta query necessary for user data
+				$address_1 = get_user_meta( $user->ID, 'billing_address_1', true );
+				// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- Meta query necessary for user data
+				$address_2 = get_user_meta( $user->ID, 'billing_address_2', true );
+			}
 		}
 
 		// Try to get from WooCommerce customer object (billing info).
@@ -640,16 +912,22 @@ class ActiveTrail_Cart_Handler {
 	/**
 	 * Get customer city
 	 *
+	 * @param string $cart_email Optional cart email to verify against logged-in user email.
 	 * @return string
 	 */
-	private function get_customer_city() {
+	private function get_customer_city( $cart_email = '' ) {
 		$city = '';
 
-		// Try to get from current user.
+		// Try to get from current user - but only if email matches (to avoid mixing data from different users).
 		if ( is_user_logged_in() ) {
 			$user = wp_get_current_user();
-            // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- Meta query necessary for user data
-			$city = get_user_meta( $user->ID, 'billing_city', true );
+			$user_email = strtolower( trim( $user->user_email ) );
+			
+			// Only use logged-in user data if email matches cart email (or cart email not provided).
+			if ( empty( $cart_email ) || $user_email === strtolower( trim( $cart_email ) ) ) {
+				// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- Meta query necessary for user data
+				$city = get_user_meta( $user->ID, 'billing_city', true );
+			}
 		}
 
 		// Try to get from WooCommerce customer object (billing info).
@@ -675,16 +953,22 @@ class ActiveTrail_Cart_Handler {
 	/**
 	 * Get customer zip code / postcode
 	 *
+	 * @param string $cart_email Optional cart email to verify against logged-in user email.
 	 * @return string
 	 */
-	private function get_customer_zip_code() {
+	private function get_customer_zip_code( $cart_email = '' ) {
 		$zip_code = '';
 
-		// Try to get from current user.
+		// Try to get from current user - but only if email matches (to avoid mixing data from different users).
 		if ( is_user_logged_in() ) {
 			$user = wp_get_current_user();
-            // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- Meta query necessary for user data
-			$zip_code = get_user_meta( $user->ID, 'billing_postcode', true );
+			$user_email = strtolower( trim( $user->user_email ) );
+			
+			// Only use logged-in user data if email matches cart email (or cart email not provided).
+			if ( empty( $cart_email ) || $user_email === strtolower( trim( $cart_email ) ) ) {
+				// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- Meta query necessary for user data
+				$zip_code = get_user_meta( $user->ID, 'billing_postcode', true );
+			}
 		}
 
 		// Try to get from WooCommerce customer object (billing info).
@@ -821,6 +1105,15 @@ class ActiveTrail_Cart_Handler {
 	 * @return array
 	 */
 	public function sync_cart( $cart_data ) {
+		// CRITICAL: Check if cart tracking is enabled (defense in depth).
+		if ( ! $this->is_cart_tracking_enabled() ) {
+			$this->log( 'sync_cart called but cart tracking is disabled - skipping', 'debug' );
+			return array(
+				'success' => false,
+				'message' => 'Cart tracking is disabled',
+			);
+		}
+
 		if ( empty( $this->settings['api_key'] ) ) {
 			$this->log( 'API key not configured for cart sync', 'error' );
 			return array(
@@ -844,6 +1137,15 @@ class ActiveTrail_Cart_Handler {
 			return array(
 				'success' => false,
 				'message' => 'Customer email is required',
+			);
+		}
+
+		// Do not send Cart when no valid externalId (e.g. all contacts Blocked or debounce without session-stored id).
+		if ( empty( $activetrail_cart_data['externalId'] ) ) {
+			$this->log( 'Skip cart sync - no valid externalId (contact may be Blocked or no existing contact for email)', 'debug' );
+			return array(
+				'success' => false,
+				'message' => 'No valid externalId for cart sync',
 			);
 		}
 
@@ -1000,61 +1302,134 @@ class ActiveTrail_Cart_Handler {
 			}
 		}
 
-		// Get user ID if available.
+		// Get user ID if available (0 in cron/debounced context).
 		$user_id = get_current_user_id();
-
-		// CRITICAL: Always check if there's an existing guest contact first.
-		// Even if user is registered, if there's a guest contact from cart/checkout, use it.
-		$external_id    = null;
+		$session_id = isset( $cart_data['session_id'] ) ? $cart_data['session_id'] : '';
 		$customer_email = $cart_data['customer_email'];
+		$external_id    = null;
+		$existing_contact_data = null;
+		$had_contacts_from_api = false; // True when API returned contacts (even if all Blocked).
 
-		if ( ! empty( $customer_email ) && ! empty( $this->api_client ) ) {
+		// One externalId per session: try stored transient first (debounced sync reuses same externalId).
+		if ( ! empty( $session_id ) ) {
+			$stored_external = get_transient( 'activetrail_session_external_' . $session_id );
+			if ( ! empty( $stored_external ) && is_string( $stored_external ) ) {
+				$external_id = $stored_external;
+				$this->log( 'Using session-stored external_id for cart: ' . $external_id, 'debug' );
+			}
+		}
+
+		if ( empty( $external_id ) && ! empty( $customer_email ) && ! empty( $this->api_client ) ) {
 			try {
 				$existing_check = $this->api_client->get_customer_by_email( $customer_email );
 				if ( ! is_wp_error( $existing_check ) && ! empty( $existing_check['exists'] ) ) {
-					// Handle both single contact and array of contacts.
 					$existing_data     = $existing_check['data'];
 					$contacts_to_check = is_array( $existing_data ) && isset( $existing_data[0] )
 						? $existing_data
 						: array( $existing_data );
 
-					// Check all contacts - find guest contact if exists.
-					foreach ( $contacts_to_check as $contact_data ) {
-						$existing_external_id = isset( $contact_data['externalId'] )
-							? $contact_data['externalId']
-							: null;
-
-						// If existing contact is a guest contact, ALWAYS use it.
-						if ( ! empty( $existing_external_id ) && strpos( $existing_external_id, 'WC-CONTACT-GUEST-' ) === 0 ) {
-							$external_id = $existing_external_id;
-							$this->log( 'Found existing guest contact for cart: ' . $external_id . ' - will use it', 'info' );
-							break; // Use first guest contact found
+					// Exclude Blocked contacts; ActiveTrail rejects Cart for Blocked.
+					$allowed = array();
+					foreach ( $contacts_to_check as $c ) {
+						$state = isset( $c['state'] ) ? $c['state'] : '';
+						if ( $state === 'Blocked' ) {
+							$this->log( 'Skipping Blocked contact for cart: ' . ( isset( $c['externalId'] ) ? $c['externalId'] : 'unknown' ), 'debug' );
+							continue;
 						}
+						$allowed[] = $c;
+					}
+					$had_contacts_from_api = ! empty( $contacts_to_check );
+					$contacts_to_check = $allowed;
+
+					$logged_in_user  = $user_id ? wp_get_current_user() : null;
+					$logged_in_email = $logged_in_user ? strtolower( trim( $logged_in_user->user_email ) ) : '';
+					$cart_email_lower = strtolower( trim( $customer_email ) );
+					$email_matches   = ( $logged_in_email === $cart_email_lower );
+					// Debounce context: session_id is often the user ID for logged-in users.
+					$session_id_numeric = is_numeric( $session_id ) ? (int) $session_id : 0;
+
+					// Priority: (1) Registered WC-CONTACT-{user_id} or WC-CONTACT-{session_id}, (2) Subscribed, (3) Unsubscribed.
+					$chosen = null;
+					$by_priority = array( 'registered' => null, 'subscribed' => null, 'unsubscribed' => null );
+					foreach ( $contacts_to_check as $contact_data ) {
+						$existing_external_id = isset( $contact_data['externalId'] ) ? $contact_data['externalId'] : null;
+						if ( empty( $existing_external_id ) ) {
+							continue;
+						}
+						$state = isset( $contact_data['state'] ) ? $contact_data['state'] : '';
+						// Registered: WC-CONTACT-{user_id} or WC-CONTACT-{session_id} (debounce).
+						if ( ( $user_id && strpos( $existing_external_id, 'WC-CONTACT-' . $user_id ) === 0 ) ||
+							 ( $session_id_numeric && strpos( $existing_external_id, 'WC-CONTACT-' . $session_id_numeric ) === 0 ) ) {
+							$by_priority['registered'] = $contact_data;
+							break;
+						}
+						if ( $state === 'Subscribed' && empty( $by_priority['subscribed'] ) ) {
+							$by_priority['subscribed'] = $contact_data;
+						}
+						if ( ( $state === 'Unsubscribed' || $state === '' ) && empty( $by_priority['unsubscribed'] ) ) {
+							$by_priority['unsubscribed'] = $contact_data;
+						}
+					}
+					$chosen = $by_priority['registered'] ?: ( $by_priority['subscribed'] ?: $by_priority['unsubscribed'] );
+					if ( $chosen ) {
+						$external_id = $chosen['externalId'];
+						$existing_contact_data = $chosen;
+						$this->log( 'Chosen contact for cart: ' . $external_id . ' (state: ' . ( isset( $chosen['state'] ) ? $chosen['state'] : 'n/a' ) . ')', 'debug' );
+						if ( ! empty( $session_id ) ) {
+							set_transient( 'activetrail_session_external_' . $session_id, $external_id, HOUR_IN_SECONDS );
+						}
+					}
+
+					if ( $user_id && ! $email_matches && ! empty( $existing_contact_data ) ) {
+						$this->log( 'Email mismatch: logged-in user email (' . $logged_in_email . ') differs from cart email (' . $cart_email_lower . ') - will use existing contact data', 'info' );
+					} elseif ( $user_id && ! $email_matches && ! empty( $contacts_to_check[0] ) ) {
+						$existing_contact_data = $contacts_to_check[0];
+						$this->log( 'Email mismatch: using first available contact data', 'info' );
 					}
 				}
 			} catch ( Exception $check_e ) {
-				$this->log( 'Could not check for existing guest contact in cart: ' . $check_e->getMessage(), 'debug' );
+				$this->log( 'Could not check for existing contact in cart: ' . $check_e->getMessage(), 'debug' );
 			}
 		}
 
-		// If no guest contact found, use standard logic.
-		if ( empty( $external_id ) ) {
+		// Use standard GUEST only when no existing contact was found for this email. Do not create GUEST when we had contacts but all were Blocked.
+		if ( empty( $external_id ) && ! $had_contacts_from_api ) {
 			$external_id = $user_id ? activetrail_external_id_for_contact( $user_id ) : activetrail_external_id_for_contact( 0, $customer_email );
 			$this->log( 'Using standard external_id for cart: ' . $external_id, 'debug' );
+			if ( ! empty( $session_id ) ) {
+				set_transient( 'activetrail_session_external_' . $session_id, $external_id, HOUR_IN_SECONDS );
+			}
 		}
 
 		// Check if user has given consent for marketing - DEFAULT TO FALSE.
 		$consent = false;
+
+		// If we are currently in a checkout submit, also look at the checkbox value from the form.
+		// This is critical for guest checkouts (user_id = 0), where there is no user meta yet.
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- WooCommerce checkout form handles nonce verification
+		$checkout_post_consent = ActiveTrail_Consent_Helper::has_consent_from_data( $_POST );
+
 		if ( $user_id ) {
-			// Check user meta for consent.
+			// Logged-in user: start from stored meta consent.
+			// Check user meta for consent from registration.
             // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- Meta query necessary for consent detection
 			$user_consent = get_user_meta( $user_id, '_activetrail_registration_consent', true );
-			$consent      = ( $user_consent === 'yes' );
+			$consent      = ( 'yes' === $user_consent );
 
-			// Also check for checkout consent.
+			// Also check for checkout consent saved on the user.
             // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- Meta query necessary for consent detection
-			$checkout_consent = get_user_meta( $user_id, '_activetrail_consent', true );
-			if ( 'yes' === $checkout_consent ) {
+			$checkout_consent_meta = get_user_meta( $user_id, '_activetrail_consent', true );
+			if ( 'yes' === $checkout_consent_meta ) {
+				$consent = true;
+			}
+
+			// Finally, if in the current checkout request הלקוח סימן שוב צ'קבוקס – זה גובר ועדכן אותו כמאשר.
+			if ( $checkout_post_consent ) {
+				$consent = true;
+			}
+		} else {
+			// Guest checkout (user_id = 0): הסתמך רק על מה שסומן עכשיו בטופס הצ'קאאוט.
+			if ( $checkout_post_consent ) {
 				$consent = true;
 			}
 		}
@@ -1070,23 +1445,71 @@ class ActiveTrail_Cart_Handler {
 			}
 		}
 
-		// Get customer name from WooCommerce Customer or fallback to email extraction.
-		$customer_name = $this->get_customer_name();
-		$first_name    = $customer_name['first_name'];
-		$last_name     = $customer_name['last_name'];
+		// Get customer name - prioritize existing contact data if available (to avoid mixing data from logged-in user)
+		$first_name = '';
+		$last_name  = '';
+		
+		// If we have existing contact data (guest contact or email mismatch), use its data first
+		if ( ! empty( $existing_contact_data ) ) {
+			if ( ! empty( $existing_contact_data['first_name'] ) ) {
+				$first_name = $existing_contact_data['first_name'];
+			}
+			if ( ! empty( $existing_contact_data['last_name'] ) ) {
+				$last_name = $existing_contact_data['last_name'];
+			}
+			$this->log( 'Using name from existing contact data: ' . $first_name . ' ' . $last_name, 'debug' );
+		}
+		
+		// If no name from existing contact, get from WooCommerce Customer or fallback to email extraction.
+		if ( empty( $first_name ) && empty( $last_name ) ) {
+			$customer_name = $this->get_customer_name( $customer_email );
+			$first_name    = $customer_name['first_name'];
+			$last_name     = $customer_name['last_name'];
+		}
 
-		// If no name found, try to extract from email as fallback.
+		// If still no name found, try to extract from email as fallback.
 		if ( empty( $first_name ) && ! empty( $cart_data['customer_email'] ) ) {
 			$extracted_name = $this->extract_name_from_email( $cart_data['customer_email'] );
 			$first_name     = $extracted_name['first_name'];
 			$last_name      = $extracted_name['last_name'];
 		}
 
-		// Get customer phone, address, city, and zip code from WooCommerce Customer.
-		$customer_phone    = $this->get_customer_phone();
-		$customer_address  = $this->get_customer_address();
-		$customer_city     = $this->get_customer_city();
-		$customer_zip_code = $this->get_customer_zip_code();
+		// Get customer phone, address, city, and zip code - prioritize existing contact data if available
+		$customer_phone    = '';
+		$customer_address  = '';
+		$customer_city     = '';
+		$customer_zip_code = '';
+		
+		// If we have existing contact data, use its data first
+		if ( ! empty( $existing_contact_data ) ) {
+			if ( ! empty( $existing_contact_data['sms'] ) ) {
+				$customer_phone = $existing_contact_data['sms'];
+			}
+			if ( ! empty( $existing_contact_data['street'] ) ) {
+				$customer_address = $existing_contact_data['street'];
+			}
+			if ( ! empty( $existing_contact_data['city'] ) ) {
+				$customer_city = $existing_contact_data['city'];
+			}
+			if ( ! empty( $existing_contact_data['zip_code'] ) ) {
+				$customer_zip_code = $existing_contact_data['zip_code'];
+			}
+			$this->log( 'Using address data from existing contact', 'debug' );
+		}
+		
+		// If no data from existing contact, get from WooCommerce Customer
+		if ( empty( $customer_phone ) ) {
+			$customer_phone = $this->get_customer_phone( $customer_email );
+		}
+		if ( empty( $customer_address ) ) {
+			$customer_address = $this->get_customer_address( $customer_email );
+		}
+		if ( empty( $customer_city ) ) {
+			$customer_city = $this->get_customer_city( $customer_email );
+		}
+		if ( empty( $customer_zip_code ) ) {
+			$customer_zip_code = $this->get_customer_zip_code( $customer_email );
+		}
 
 		// Format according to ActiveTrail Cart API structure.
 		$activetrail_data = array(
@@ -1109,8 +1532,8 @@ class ActiveTrail_Cart_Handler {
 			'url'                => wc_get_cart_url(),
 			'lastUpdate'         => gmdate( 'c' ), // ISO 8601 format
 			'purchaseType'       => 'online',
-			'subscriptionStatus' => $consent, // Always explicitly set to true or false based on consent
-			'createContact'      => true, // Critical: Tell ActiveTrail to create contact if not exists - required for automations
+			// Cart events are anonymous & read-only; consent/contact are set only on registration or checkout.
+			'createContact'      => empty( $external_id ), // Do not ask to create when we already have an externalId.
 			'group'              => ! empty( $settings['group_id'] ) ? intval( $settings['group_id'] ) : null, // Added group from settings key 'group_id'
 		);
 
@@ -1240,6 +1663,11 @@ class ActiveTrail_Cart_Handler {
 	 * Sync abandoned carts
 	 */
 	public function sync_abandoned_carts() {
+		// Check if cart tracking is enabled.
+		if ( ! $this->is_cart_tracking_enabled() ) {
+			$this->log( 'Abandoned cart sync skipped - cart tracking disabled', 'debug' );
+			return;
+		}
 		global $wpdb;
 		$table_name = $wpdb->prefix . 'activetrail_cart_tracking';
 		$table      = esc_sql( $table_name );
@@ -1314,8 +1742,8 @@ class ActiveTrail_Cart_Handler {
 			}
 		}
 
-		// Log results.
-		if ( $synced_count > 0 || $error_count > 0 ) {
+		// Log results only if there were carts to process or errors occurred.
+		if ( ! empty( $abandoned_carts ) && ( $synced_count > 0 || $error_count > 0 ) ) {
 			$this->log( "Abandoned cart sync completed: {$synced_count} synced, {$error_count} errors", 'info' );
 		}
 	}

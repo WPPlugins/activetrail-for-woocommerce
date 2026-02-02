@@ -37,6 +37,8 @@ class ActiveTrail_Settings {
 		'status_mapping'              => array(),
 		'enable_checkout_consent'     => true,
 		'consent_text'                => '',
+		'consent_checked_by_default'  => false, // If true, marketing consent checkbox is checked by default on frontend.
+		'consent_required'            => false, // If true, user must check marketing consent to continue checkout/registration.
 		'enable_registration_consent' => true, // Enable registration consent by default
 		'sync_without_consent'        => false,
 		'enable_cart_tracking'        => true,
@@ -309,6 +311,8 @@ class ActiveTrail_Settings {
 		// Sanitize boolean settings.
 		$boolean_settings = array(
 			'enable_checkout_consent',
+			'consent_checked_by_default',
+			'consent_required',
 			'enable_registration_consent',
 			'sync_without_consent',
 			'enable_cart_tracking',
@@ -426,19 +430,21 @@ class ActiveTrail_Settings {
 
 	/**
 	 * Get status category for grouping
+	 * Each status gets its own category for clearer display
 	 *
 	 * @param string $status Status key.
 	 * @return string
 	 */
 	private static function get_status_category( $status ) {
+		// Give each status its own category for clearer display in the table.
 		$categories = array(
 			'pending'    => 'pending',
-			'processing' => 'active',
-			'on-hold'    => 'pending',
+			'processing' => 'processing',
+			'on-hold'    => 'on-hold',
 			'completed'  => 'completed',
 			'cancelled'  => 'cancelled',
-			'refunded'   => 'cancelled',
-			'failed'     => 'cancelled',
+			'refunded'   => 'refunded',
+			'failed'     => 'failed',
 		);
 
 		return isset( $categories[ $status ] ) ? $categories[ $status ] : 'custom';

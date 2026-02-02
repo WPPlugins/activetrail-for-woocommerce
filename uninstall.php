@@ -17,6 +17,19 @@ if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
 function activetrail_wc_uninstall() {
 	global $wpdb;
 
+	// Send disconnect API call before cleanup.
+	// Note: WordPress is already loaded when uninstall.php runs, but we need to load plugin files.
+	$plugin_file = dirname( __FILE__ ) . '/activetrail-for-woocommerce.php';
+	if ( file_exists( $plugin_file ) ) {
+		// Load the main plugin file which defines activetrail_wc_send_disconnect.
+		require_once $plugin_file;
+		
+		// Call disconnect if function exists.
+		if ( function_exists( 'activetrail_wc_send_disconnect' ) ) {
+			activetrail_wc_send_disconnect();
+		}
+	}
+
 	// Remove plugin options
 	delete_option( 'activetrail_wc_settings' );
 
@@ -27,6 +40,8 @@ function activetrail_wc_uninstall() {
 		'activetrail_order_statuses',
 		'activetrail_enable_checkout_consent',
 		'activetrail_consent_text',
+		'activetrail_consent_checked_by_default',
+		'activetrail_consent_required',
 		'activetrail_sync_without_consent',
 		'activetrail_enable_cart_tracking',
 		'activetrail_enable_product_feed',

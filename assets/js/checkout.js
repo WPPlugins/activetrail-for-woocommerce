@@ -23,8 +23,8 @@
 		 * Bind events
 		 */
 		bindEvents: function () {
-			// Handle consent checkbox changes
-			$( document ).on( 'change', '#activetrail_consent', this.handleConsentChange );
+			// Handle consent checkbox changes (by name – WooCommerce submits by name; id can change after update_checkout)
+			$( document ).on( 'change', 'input[name="activetrail_consent"], input[name="billing_activetrail_consent"]', this.handleConsentChange );
 
 			// Handle registration consent checkbox changes
 			$( document ).on( 'change', '#activetrail_registration_consent', this.handleRegistrationConsentChange );
@@ -34,15 +34,66 @@
 
 			// Handle checkout validation
 			$( document ).on( 'checkout_error', this.onCheckoutError );
+
+			// Block checkout submit when consent is required but not given
+			$( document.body ).on( 'checkout_place_order', this.validateCheckoutConsent );
+
+			// Block registration form submit when consent is required but not given
+			$( document ).on( 'submit', 'form.woocommerce-form-register, form.register', this.validateRegistrationConsent );
+		},
+
+		/**
+		 * Get consent checkbox (by name – stable across WooCommerce / update_checkout).
+		 */
+		getConsentCheckbox: function () {
+			return $( 'input[name="activetrail_consent"], input[name="billing_activetrail_consent"]' ).first();
+		},
+
+		/**
+		 * Check if consent checkbox exists and is checked.
+		 */
+		hasConsent: function () {
+			var $checkbox = this.getConsentCheckbox();
+			return $checkbox.length && $checkbox.is( ':checked' );
+		},
+
+		/**
+		 * Clear consent error UI.
+		 */
+		clearConsentError: function () {
+			var $cb = this.getConsentCheckbox();
+			if ( $cb.length ) {
+				$cb.closest( '.form-row' ).removeClass( 'woocommerce-invalid' );
+			}
+			$( '.activetrail-consent-error' ).remove();
+		},
+
+		/**
+		 * Show consent required error and block checkout.
+		 */
+		showConsentError: function () {
+			var $consentField = this.getConsentCheckbox();
+			if ( ! $consentField.length ) {
+				return;
+			}
+			var $row = $consentField.closest( '.form-row' );
+			$row.addClass( 'woocommerce-invalid' );
+			$( '.activetrail-consent-error' ).remove();
+			var message = ( typeof activetrail_params !== 'undefined' && activetrail_params.consent_required_message )
+				? activetrail_params.consent_required_message
+				: 'You must approve marketing emails in order to continue.';
+			var $err = $( '<div class="activetrail-consent-error woocommerce-error" role="alert"></div>' ).text( message );
+			$row.after( $err );
+			$( document.body ).trigger( 'checkout_error' );
 		},
 
 		/**
 		 * Enhance consent field
 		 */
 		enhanceConsentField: function () {
-			var $consentField = $( '#activetrail_consent' );
+			var $consentField = this.getConsentCheckbox();
 
-			if ($consentField.length) {
+			if ( $consentField.length ) {
 				// Add custom styling
 				$consentField.closest( '.form-row' ).addClass( 'activetrail-consent-row' );
 
@@ -73,6 +124,9 @@
 			var $checkbox = $( this );
 			var isChecked = $checkbox.is( ':checked' );
 
+			// Clear consent error when user checks (by name selector – stable after update_checkout)
+			ActiveTrailCheckout.clearConsentError();
+
 			// Track consent change
 			ActiveTrailCheckout.trackConsentState( isChecked );
 
@@ -86,6 +140,10 @@
 		handleRegistrationConsentChange: function () {
 			var $checkbox = $( this );
 			var isChecked = $checkbox.is( ':checked' );
+
+			// Clear inline consent error when user checks
+			$checkbox.closest( '.form-row' ).removeClass( 'woocommerce-invalid' );
+			$( '.activetrail-consent-error' ).remove();
 
 			// Track registration consent change
 			ActiveTrailCheckout.trackRegistrationConsentState( isChecked );
@@ -163,29 +221,17 @@
 		},
 
 		/**
-		 * Update consent UI
+		 * Update consent UI (no green/yellow styling; row stays neutral).
 		 */
-		updateConsentUI: function (consented) {
-			var $consentRow = $( '.activetrail-consent-row' );
-
-			if (consented) {
-				$consentRow.addClass( 'consented' ).removeClass( 'not-consented' );
-			} else {
-				$consentRow.addClass( 'not-consented' ).removeClass( 'consented' );
-			}
+		updateConsentUI: function (/* consented */) {
+			// Row stays neutral; only checkbox state toggles.
 		},
 
 		/**
-		 * Update registration consent UI
+		 * Update registration consent UI (no green/yellow styling; row stays neutral).
 		 */
-		updateRegistrationConsentUI: function (consented) {
-			var $consentRow = $( '.activetrail-consent-row' );
-
-			if (consented) {
-				$consentRow.addClass( 'consented' ).removeClass( 'not-consented' );
-			} else {
-				$consentRow.addClass( 'not-consented' ).removeClass( 'consented' );
-			}
+		updateRegistrationConsentUI: function (/* consented */) {
+			// Row stays neutral; only checkbox state toggles.
 		},
 
 		/**
@@ -198,14 +244,50 @@
 		},
 
 		/**
+		 * Validate checkout consent before place order. Return true to allow submit, false to block.
+		 * Uses name selector so it stays correct after update_checkout / AJAX refresh.
+		 */
+		validateCheckoutConsent: function () {
+			if ( typeof activetrail_params === 'undefined' || ! activetrail_params.consent_required ) {
+				return true;
+			}
+			if ( ActiveTrailCheckout.hasConsent() ) {
+				ActiveTrailCheckout.clearConsentError();
+				return true;
+			}
+			ActiveTrailCheckout.showConsentError();
+			return false;
+		},
+
+		/**
+		 * Validate registration consent before form submit. Return false to block submit.
+		 */
+		validateRegistrationConsent: function ( e ) {
+			if ( typeof activetrail_params === 'undefined' || ! activetrail_params.consent_required ) {
+				return;
+			}
+			var $consentField = $( '#activetrail_registration_consent' );
+			if ( ! $consentField.length || $consentField.is( ':checked' ) ) {
+				return;
+			}
+			e.preventDefault();
+			var $row = $consentField.closest( '.form-row' );
+			$row.addClass( 'woocommerce-invalid' );
+			$( '.activetrail-consent-error' ).remove();
+			var message = ( typeof activetrail_params !== 'undefined' && activetrail_params.consent_required_message )
+				? activetrail_params.consent_required_message
+				: 'You must approve marketing emails in order to continue.';
+			var $err = $( '<div class="activetrail-consent-error woocommerce-error" role="alert"></div>' ).text( message );
+			$row.after( $err );
+		},
+
+		/**
 		 * Handle checkout error
 		 */
 		onCheckoutError: function () {
-			// Handle any checkout errors related to consent
-			var $consentField = $( '#activetrail_consent' );
-
-			if ($consentField.length) {
-				// Highlight consent field if there's an error
+			// Highlight consent field if there's an error (by name – stable after update_checkout)
+			var $consentField = ActiveTrailCheckout.getConsentCheckbox();
+			if ( $consentField.length ) {
 				$consentField.closest( '.form-row' ).addClass( 'woocommerce-invalid' );
 			}
 
@@ -222,13 +304,7 @@
 		 * Get consent status
 		 */
 		getConsentStatus: function () {
-			var $consentField = $( '#activetrail_consent' );
-
-			if ($consentField.length) {
-				return $consentField.is( ':checked' );
-			}
-
-			return false;
+			return this.hasConsent();
 		},
 
 		/**

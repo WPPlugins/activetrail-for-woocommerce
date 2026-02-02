@@ -304,7 +304,7 @@ class ActiveTrail_Admin_Page {
             array(
                 'name' => esc_html__('Synchronized Statuses', 'activetrail-for-woocommerce'),
                 'type' => 'activetrail_status_table',
-                'desc' => esc_html__('All order statuses are automatically synchronized with ActiveTrail. Custom statuses are automatically detected.', 'activetrail-for-woocommerce'),
+                'desc' => esc_html__('Select which order statuses should trigger events to ActiveTrail. If no statuses are selected, all statuses will be synchronized (backward compatible).', 'activetrail-for-woocommerce'),
                 'id' => 'activetrail_status_mapping',
                 'default' => ActiveTrail_Settings::get_status_mapping(),
             ),
@@ -346,6 +346,15 @@ class ActiveTrail_Admin_Page {
                 'css' => 'min-width:300px; height:60px;'
             ),
 
+            // If enabled, the marketing consent checkbox on frontend is checked by default.
+            array(
+                'name' => esc_html__('Marketing consent checked by default', 'activetrail-for-woocommerce'),
+                'type' => 'checkbox',
+                'desc' => esc_html__('When enabled, the marketing consent checkbox is checked by default on checkout and registration.', 'activetrail-for-woocommerce'),
+                'id' => 'activetrail_consent_checked_by_default',
+                'default' => ! empty( $current_settings['consent_checked_by_default'] ) ? 'yes' : 'no'
+            ),
+
             array(
                 'type' => 'sectionend',
                 'id' => 'activetrail_checkout_settings'
@@ -361,7 +370,7 @@ class ActiveTrail_Admin_Page {
             array(
                 'name' => esc_html__('Enable Cart Tracking', 'activetrail-for-woocommerce'),
                 'type' => 'checkbox',
-                'desc' => esc_html__('Track abandoned carts and send data to ActiveTrail', 'activetrail-for-woocommerce'),
+                'desc' => esc_html__('Track cart changes and send data to ActiveTrail', 'activetrail-for-woocommerce'),
                 'id' => 'activetrail_enable_cart_tracking',
                 'default' => $current_settings['enable_cart_tracking'] ? 'yes' : 'no'
                         ),
@@ -381,7 +390,7 @@ class ActiveTrail_Admin_Page {
             array(
                 'name' => esc_html__('Feed Title', 'activetrail-for-woocommerce'),
                 'type' => 'text',
-                'desc' => esc_html__('Title for the product feed.', 'activetrail-for-woocommerce'),
+                'desc' => esc_html__( 'Product feed title.', 'activetrail-for-woocommerce' ),
                 'id' => 'activetrail_feed_title',
                 'default' => $current_settings['feed_title'],
                 'css' => 'min-width:300px;'
@@ -390,7 +399,7 @@ class ActiveTrail_Admin_Page {
             array(
                 'name' => esc_html__('Feed Description', 'activetrail-for-woocommerce'),
                 'type' => 'textarea',
-                'desc' => esc_html__('Description for the product feed.', 'activetrail-for-woocommerce'),
+                'desc' => esc_html__( 'Product feed description.', 'activetrail-for-woocommerce' ),
                 'id' => 'activetrail_feed_description',
                 'default' => $current_settings['feed_description'],
                 'css' => 'min-width:300px; height:60px;'
@@ -594,12 +603,12 @@ class ActiveTrail_Admin_Page {
         // Get current settings first to preserve any existing data.
         $current_settings = ActiveTrail_Settings::get_all();
         
-        // Always enable all statuses - get all available statuses.
+        // Get selected statuses from checkboxes.
         $detailed_statuses = ActiveTrail_Settings::get_order_statuses_detailed();
         $status_mapping = array();
         $enabled_statuses = array();
         
-        // Mark all statuses as enabled.
+        // Process status checkboxes from POST data.
         foreach ($detailed_statuses as $status_key => $status_info) {
             // Get description from POST if available, otherwise use default.
             $description = $status_info['description'];
@@ -607,12 +616,18 @@ class ActiveTrail_Admin_Page {
                 $description = sanitize_text_field(wp_unslash($_POST['activetrail_status_mapping'][$status_key]['description']));
             }
             
+            // Check if checkbox is checked.
+            $is_enabled = isset($_POST['activetrail_status_mapping'][$status_key]['sync']) && 
+                         sanitize_text_field(wp_unslash($_POST['activetrail_status_mapping'][$status_key]['sync'])) === '1';
+            
             $status_mapping[$status_key] = array(
-                'sync' => true, // Always sync - all statuses are enabled
+                'sync' => $is_enabled,
                 'description' => $description
             );
             
-            $enabled_statuses[] = $status_key;
+            if ($is_enabled) {
+                $enabled_statuses[] = $status_key;
+            }
         }
         
         // Save the status mapping - all statuses always enabled.
@@ -637,6 +652,8 @@ class ActiveTrail_Admin_Page {
             'order_statuses' => $enabled_statuses,
             'enable_checkout_consent' => get_option('activetrail_enable_checkout_consent', 'yes') === 'yes',
             'consent_text' => get_option('activetrail_consent_text', ''),
+            'consent_checked_by_default' => get_option('activetrail_consent_checked_by_default', 'no') === 'yes',
+            'consent_required' => false,
             'enable_registration_consent' => get_option('activetrail_enable_registration_consent', 'no') === 'yes',
             'sync_without_consent' => get_option('activetrail_sync_without_consent', 'no') === 'yes',
                         'enable_cart_tracking' => get_option('activetrail_enable_cart_tracking', 'yes') === 'yes',
@@ -1950,16 +1967,16 @@ class ActiveTrail_Admin_Page {
                 e.preventDefault();
                 e.stopPropagation();
                 
-                var $button = $(this);
-                console.log('[ActiveTrail Historical Sync] Button clicked:', $button.attr('id'));
+                var \$button = $(this);
+                console.log('[ActiveTrail Historical Sync] Button clicked:', \$button.attr('id'));
                 
                 // Check if button is disabled
-                if ($button.prop('disabled')) {
+                if (\$button.prop('disabled')) {
                     console.log('[ActiveTrail Historical Sync] Button is disabled');
                     return false;
                 }
                 
-                var syncType = $button.data('sync-type');
+                var syncType = \$button.data('sync-type');
                 var ajaxUrl = (typeof activetrail_admin !== 'undefined' && activetrail_admin.ajax_url) 
                     ? activetrail_admin.ajax_url 
                     : '{$ajax_url}';
@@ -1976,9 +1993,9 @@ class ActiveTrail_Admin_Page {
                 var syncOrders = (syncType === 'all');
                 
                 // Disable buttons and show loading state
-                $button.prop('disabled', true);
-                var originalText = $button.html();
-                $button.html('<span class=\"dashicons dashicons-update spin\"></span> ' + (syncType === 'contacts' ? 'Starting Contacts Sync...' : 'Starting Full Sync...'));
+                \$button.prop('disabled', true);
+                var originalText = \$button.html();
+                \$button.html('<span class=\"dashicons dashicons-update spin\"></span> ' + (syncType === 'contacts' ? 'Starting Contacts Sync...' : 'Starting Full Sync...'));
                 
                 console.log('[ActiveTrail Historical Sync] Starting sync:', {
                     syncType: syncType,
@@ -2045,14 +2062,14 @@ class ActiveTrail_Admin_Page {
                             var errorMsg = response.data && response.data.message ? response.data.message : 'Failed to start sync';
                             alert('Error: ' + errorMsg);
                             // Re-enable buttons
-                            $button.prop('disabled', false).html(originalText);
+                            \$button.prop('disabled', false).html(originalText);
                         }
                     },
                     error: function(xhr, status, error) {
                         console.error('[ActiveTrail Historical Sync] AJAX error:', {xhr: xhr, status: status, error: error});
                         alert('Network error: ' + error);
                         // Re-enable buttons
-                        $button.prop('disabled', false).html(originalText);
+                        \$button.prop('disabled', false).html(originalText);
                     }
                 });
                 
@@ -2067,21 +2084,21 @@ class ActiveTrail_Admin_Page {
             
             // Also try direct binding after page loads
             function initDirectHandlers() {
-                var $contactsBtn = $('#start-sync-contacts-only');
-                var $ordersBtn = $('#start-sync-contacts-orders');
+                var \$contactsBtn = $('#start-sync-contacts-only');
+                var \$ordersBtn = $('#start-sync-contacts-orders');
                 
                 console.log('[ActiveTrail Historical Sync] Initializing handlers:', {
-                    contactsExists: $contactsBtn.length > 0,
-                    ordersExists: $ordersBtn.length > 0
+                    contactsExists: \$contactsBtn.length > 0,
+                    ordersExists: \$ordersBtn.length > 0
                 });
                 
-                if ($contactsBtn.length > 0) {
-                    $contactsBtn.off('click.directSync').on('click.directSync', handleSyncClick);
+                if (\$contactsBtn.length > 0) {
+                    \$contactsBtn.off('click.directSync').on('click.directSync', handleSyncClick);
                     console.log('[ActiveTrail Historical Sync] Direct handler attached to contacts button');
                 }
                 
-                if ($ordersBtn.length > 0) {
-                    $ordersBtn.off('click.directSync').on('click.directSync', handleSyncClick);
+                if (\$ordersBtn.length > 0) {
+                    \$ordersBtn.off('click.directSync').on('click.directSync', handleSyncClick);
                     console.log('[ActiveTrail Historical Sync] Direct handler attached to orders button');
                 }
             }
@@ -2148,7 +2165,7 @@ class ActiveTrail_Admin_Page {
                 e.preventDefault();
                 e.stopPropagation();
                 
-                var $button = $(this);
+                var \$button = $(this);
                 var ajaxUrl = (typeof activetrail_admin !== 'undefined' && activetrail_admin.ajax_url) 
                     ? activetrail_admin.ajax_url 
                     : '{$ajax_url}';
@@ -2157,9 +2174,9 @@ class ActiveTrail_Admin_Page {
                     : '{$nonce}';
                 
                 // Disable button and show loading
-                $button.prop('disabled', true);
-                var originalText = $button.html();
-                $button.html('<span class=\"dashicons dashicons-update spin\"></span> Cancelling...');
+                \$button.prop('disabled', true);
+                var originalText = \$button.html();
+                \$button.html('<span class=\"dashicons dashicons-update spin\"></span> Cancelling...');
                 
                 console.log('Cancelling historical sync');
                 
@@ -2192,12 +2209,12 @@ class ActiveTrail_Admin_Page {
                             $('#sync-progress-container').hide();
                         }
                         
-                        $button.prop('disabled', false).html(originalText);
+                        \$button.prop('disabled', false).html(originalText);
                     },
                     error: function(xhr, status, error) {
                         console.error('AJAX error cancelling sync:', {xhr: xhr, status: status, error: error});
                         alert('Error cancelling sync: ' + error);
-                        $button.prop('disabled', false).html(originalText);
+                        \$button.prop('disabled', false).html(originalText);
                     }
                 });
                 
@@ -2938,15 +2955,20 @@ class ActiveTrail_Admin_Page {
                                 }
                                 
                                 // Define category order and labels.
+                                // Each status gets its own category label for clearer display.
                                 $category_labels = array(
-                                    'pending' => esc_html__('Pending Orders', 'activetrail-for-woocommerce'),
-                                    'active' => esc_html__('Active Orders', 'activetrail-for-woocommerce'),
-                                    'completed' => esc_html__('Completed Orders', 'activetrail-for-woocommerce'),
-                                    'cancelled' => esc_html__('Cancelled/Failed Orders', 'activetrail-for-woocommerce'),
+                                    'pending' => esc_html__('Pending', 'activetrail-for-woocommerce'),
+                                    'processing' => esc_html__('Processing', 'activetrail-for-woocommerce'),
+                                    'on-hold' => esc_html__('On Hold', 'activetrail-for-woocommerce'),
+                                    'completed' => esc_html__('Completed', 'activetrail-for-woocommerce'),
+                                    'cancelled' => esc_html__('Cancelled', 'activetrail-for-woocommerce'),
+                                    'refunded' => esc_html__('Refunded', 'activetrail-for-woocommerce'),
+                                    'failed' => esc_html__('Failed', 'activetrail-for-woocommerce'),
                                     'custom' => esc_html__('Custom Statuses', 'activetrail-for-woocommerce')
                                 );
                                 
-                                $category_order = array('pending', 'active', 'completed', 'cancelled', 'custom');
+                                // Order: pending statuses first, then active, completed, then cancelled/failed/refunded, then custom.
+                                $category_order = array('pending', 'on-hold', 'processing', 'completed', 'cancelled', 'failed', 'refunded', 'custom');
                                 
                                 foreach ($category_order as $category):
                                     if (!isset($grouped_statuses[$category])) continue;
@@ -2961,15 +2983,26 @@ class ActiveTrail_Admin_Page {
                                     <?php
                                     
                                     foreach ($grouped_statuses[$category] as $status_key => $status_info):
-                                        // Always sync - all statuses are enabled.
-                                        $is_synced = true;
+                                        // Check if this status is enabled in current settings.
+                                        $current_settings = ActiveTrail_Settings::get_all();
+                                        $enabled_statuses = isset($current_settings['order_statuses']) ? $current_settings['order_statuses'] : array();
+                                        
+                                        // Backward compatibility: if empty array, treat as all enabled.
+                                        $is_synced = empty($enabled_statuses) || in_array($status_key, $enabled_statuses, true);
+                                        
                                         $row_class = $status_info['is_custom'] ? 'custom-status' : 'default-status';
-                                        $row_class .= ' sync-enabled';
+                                        $row_class .= $is_synced ? ' sync-enabled' : ' sync-disabled';
                                         ?>
                                         <tr class="<?php echo esc_attr($row_class); ?>">
                                             <td>
                                                 <span class="category-badge category-<?php echo esc_attr($category); ?>">
-                                                    <?php echo esc_html(ucfirst($category)); ?>
+                                                    <?php 
+                                                    // Show category label - now each status has its own category.
+                                                    $category_display = isset($category_labels[$category]) 
+                                                        ? $category_labels[$category] 
+                                                        : esc_html(ucfirst(str_replace('-', ' ', $category)));
+                                                    echo esc_html($category_display);
+                                                    ?>
                                                 </span>
                                             </td>
                                             <td style="text-align: center;">
@@ -2979,16 +3012,19 @@ class ActiveTrail_Admin_Page {
                                                 <?php echo esc_html($status_info['description']); ?>
                                             </td>
                                             <td>
-                                                <strong><?php echo esc_html($status_info['label']); ?></strong>
-                                                <?php if ($status_info['is_custom']): ?>
-                                                    <span class="custom-badge"><?php esc_html_e('Custom', 'activetrail-for-woocommerce'); ?></span>
-                                                <?php endif; ?>
-                                                <!-- Hidden fields -->
-                                                <input 
-                                                    type="hidden" 
-                                                    name="<?php echo esc_attr($field_key); ?>[<?php echo esc_attr($status_key); ?>][sync]"
-                                                    value="1"
-                                                >
+                                                <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+                                                    <input 
+                                                        type="checkbox" 
+                                                        name="<?php echo esc_attr($field_key); ?>[<?php echo esc_attr($status_key); ?>][sync]"
+                                                        value="1"
+                                                        <?php checked($is_synced, true); ?>
+                                                        class="activetrail-status-checkbox"
+                                                    >
+                                                    <strong><?php echo esc_html($status_info['label']); ?></strong>
+                                                    <?php if ($status_info['is_custom']): ?>
+                                                        <span class="custom-badge"><?php esc_html_e('Custom', 'activetrail-for-woocommerce'); ?></span>
+                                                    <?php endif; ?>
+                                                </label>
                                                 <input 
                                                     type="hidden" 
                                                     name="<?php echo esc_attr($field_key); ?>[<?php echo esc_attr($status_key); ?>][description]"
@@ -4288,6 +4324,33 @@ class ActiveTrail_Admin_Page {
                 }
             }
             
+            // Hardcoded Hebrew fallback for feed labels, order statuses desc, and status table category labels when .mo lookup fails (ensures RTL admin shows Hebrew).
+            $feed_label_fallbacks = array(
+                'Product feed title.'       => 'כותרת פיד המוצרים',
+                'Product feed description.' => 'תיאור פיד המוצרים',
+                'Select which order statuses should trigger events to ActiveTrail. If no statuses are selected, all statuses will be synchronized (backward compatible).' => 'בחר אילו סטטוסי הזמנות יפעילו אירועים ל-ActiveTrail. אם לא נבחרו סטטוסים, כל הסטטוסים יסונכרנו (תאימות לאחור).',
+                // Status table category column (קטגוריה).
+                'Pending'         => 'ממתין',
+                'Processing'      => 'בטיפול',
+                'On Hold'         => 'בהשהייה',
+                'Completed'       => 'הושלם',
+                'Cancelled'       => 'בוטל',
+                'Refunded'        => 'הוחזר',
+                'Failed'          => 'נכשל',
+                'Custom Statuses' => 'סטטוסים מותאמים',
+            );
+            if ( 'he_IL' === $current_language && ! empty( $feed_label_fallbacks ) ) {
+                add_filter( 'gettext', function( $translated_text, $text, $text_domain ) use ( $domain, $feed_label_fallbacks ) {
+                    if ( $text_domain !== $domain ) {
+                        return $translated_text;
+                    }
+                    if ( isset( $feed_label_fallbacks[ $text ] ) && $translated_text === $text ) {
+                        return $feed_label_fallbacks[ $text ];
+                    }
+                    return $translated_text;
+                }, 10000, 3 );
+            }
+
             // Add gettext filter as additional backup to override translations at runtime.
             // Use the MO object that we just loaded into globals.
             if (isset($GLOBALS['l10n'][$domain]) && is_object($GLOBALS['l10n'][$domain])) {

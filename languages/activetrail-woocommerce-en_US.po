@@ -31,6 +31,9 @@ msgstr "Plugin Activation Error"
 msgid "I agree to receive marketing emails"
 msgstr "I agree to receive marketing emails"
 
+msgid "You must approve marketing emails in order to continue."
+msgstr "You must approve marketing emails in order to continue."
+
 msgid "Settings"
 msgstr "Settings"
 
@@ -93,6 +96,9 @@ msgstr "Synchronized Statuses"
 msgid "Configure which order statuses should trigger synchronization with ActiveTrail. Custom statuses are automatically detected."
 msgstr "Configure which order statuses should trigger synchronization with ActiveTrail. Custom statuses are automatically detected."
 
+msgid "Select which order statuses should trigger events to ActiveTrail. If no statuses are selected, all statuses will be synchronized (backward compatible)."
+msgstr "Select which order statuses should trigger events to ActiveTrail. If no statuses are selected, all statuses will be synchronized (backward compatible)."
+
 msgid "All order statuses are automatically synchronized with ActiveTrail. Custom statuses are automatically detected."
 msgstr "All order statuses are automatically synchronized with ActiveTrail. Custom statuses are automatically detected."
 
@@ -117,6 +123,18 @@ msgstr "Consent Text"
 msgid "Text displayed next to the consent checkbox."
 msgstr "Text displayed next to the consent checkbox."
 
+msgid "Marketing consent checked by default"
+msgstr "Marketing consent checked by default"
+
+msgid "When enabled, the marketing consent checkbox is checked by default on checkout and registration."
+msgstr "When enabled, the marketing consent checkbox is checked by default on checkout and registration."
+
+msgid "Marketing consent is required to continue"
+msgstr "Marketing consent is required to continue"
+
+msgid "When enabled, the user must check the marketing consent checkbox to complete checkout or registration."
+msgstr "When enabled, the user must check the marketing consent checkbox to complete checkout or registration."
+
 msgid "Enable Registration Consent"
 msgstr "Enable Registration Consent"
 
@@ -131,6 +149,10 @@ msgstr "Enable Cart Tracking"
 
 msgid "Track abandoned carts and send data to ActiveTrail"
 msgstr "Track abandoned carts and send data to ActiveTrail"
+
+# New description for cart change tracking
+msgid "Track cart changes and send data to ActiveTrail"
+msgstr "Track cart changes and send data to ActiveTrail"
 
 msgid "Cart Abandonment Time"
 msgstr "Cart Abandonment Time"

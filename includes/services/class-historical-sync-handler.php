@@ -329,9 +329,27 @@ class ActiveTrail_Historical_Sync_Handler
             'skipped' => $users_skipped
         ), 'info');
 
+        // Get enabled statuses from settings.
+        $settings = ActiveTrail_Settings::get_all();
+        $enabled_statuses = isset($settings['order_statuses']) ? $settings['order_statuses'] : array();
+        
+        // Backward compatibility: if empty array, use all statuses.
+        if (empty($enabled_statuses)) {
+            $status_list = array_keys(wc_get_order_statuses());
+        } else {
+            // Map enabled statuses to WooCommerce format (add 'wc-' prefix if needed).
+            $status_list = array();
+            foreach ($enabled_statuses as $status) {
+                $status_key = strpos($status, 'wc-') === 0 ? $status : 'wc-' . $status;
+                if (array_key_exists($status_key, wc_get_order_statuses())) {
+                    $status_list[] = $status_key;
+                }
+            }
+        }
+        
         // Get all orders (without limit/offset).
         $order_args = array(
-            'status' => array_keys(wc_get_order_statuses()),
+            'status' => $status_list,
             'date_created' => $date_from . '...' . $date_to,
             'limit' => -1, // Get all orders
             'return' => 'objects',
@@ -467,8 +485,26 @@ class ActiveTrail_Historical_Sync_Handler
                 $date_to = current_time('mysql');
             }
 
+            // Get enabled statuses from settings.
+            $settings = ActiveTrail_Settings::get_all();
+            $enabled_statuses = isset($settings['order_statuses']) ? $settings['order_statuses'] : array();
+            
+            // Backward compatibility: if empty array, use all statuses.
+            if (empty($enabled_statuses)) {
+                $status_list = array_keys(wc_get_order_statuses());
+            } else {
+                // Map enabled statuses to WooCommerce format (add 'wc-' prefix if needed).
+                $status_list = array();
+                foreach ($enabled_statuses as $status) {
+                    $status_key = strpos($status, 'wc-') === 0 ? $status : 'wc-' . $status;
+                    if (array_key_exists($status_key, wc_get_order_statuses())) {
+                        $status_list[] = $status_key;
+                    }
+                }
+            }
+            
             $order_args = array(
-                'status' => array_keys(wc_get_order_statuses()),
+                'status' => $status_list,
                 'date_created' => $date_from . '...' . $date_to,
                 'limit' => $limit,
                 'offset' => $offset,
@@ -582,9 +618,27 @@ class ActiveTrail_Historical_Sync_Handler
             $date_to = current_time('mysql');
         }
 
+        // Get enabled statuses from settings.
+        $settings = ActiveTrail_Settings::get_all();
+        $enabled_statuses = isset($settings['order_statuses']) ? $settings['order_statuses'] : array();
+        
+        // Backward compatibility: if empty array, use all statuses.
+        if (empty($enabled_statuses)) {
+            $status_list = array_keys(wc_get_order_statuses());
+        } else {
+            // Map enabled statuses to WooCommerce format (add 'wc-' prefix if needed).
+            $status_list = array();
+            foreach ($enabled_statuses as $status) {
+                $status_key = strpos($status, 'wc-') === 0 ? $status : 'wc-' . $status;
+                if (array_key_exists($status_key, wc_get_order_statuses())) {
+                    $status_list[] = $status_key;
+                }
+            }
+        }
+        
         // Use wc_get_orders() to get count (works with both HPOS and legacy post-based orders).
         $order_args = array(
-            'status' => array_keys(wc_get_order_statuses()),
+            'status' => $status_list,
             'date_created' => $date_from . '...' . $date_to,
             'limit' => -1, // Get all to count
             'return' => 'ids', // Just get IDs for performance
@@ -1621,6 +1675,20 @@ class ActiveTrail_Historical_Sync_Handler
                         $batch_failed++;
                         $this->log('Skipping order sync - unable to resolve billing details', array('order_id' => method_exists($order, 'get_id') ? $order->get_id() : null, 'order_type' => is_object($order) ? get_class($order) : gettype($order)), 'warning');
                         continue;
+                    }
+                    
+                    // Check if order status should trigger events (respect status filter).
+                    $order_status = $resolved_order->get_status();
+                    $settings = ActiveTrail_Settings::get_all();
+                    $enabled_statuses = isset($settings['order_statuses']) ? $settings['order_statuses'] : array();
+                    
+                    // Backward compatibility: if empty array, treat as all enabled.
+                    if (!empty($enabled_statuses)) {
+                        $normalized_status = str_replace('wc-', '', $order_status);
+                        if (!in_array($normalized_status, $enabled_statuses, true)) {
+                            $this->log('Skipping order sync - status not enabled: ' . $order_status, array('order_id' => $resolved_order->get_id()), 'debug');
+                            continue;
+                        }
                     }
 
                     // Prepare order data using API client's transformer.

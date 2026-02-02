@@ -465,8 +465,10 @@ class ActiveTrail_API_Client {
 		}
 
 		if ( $existing_customer['exists'] ) {
-			// Customer exists - update them using external ID.
-			return $this->update_existing_customer_by_external_id( $existing_customer['data'], $customer_data );
+			// Customer exists - update them using external ID. data may be array of contacts; use first for update.
+			$data   = $existing_customer['data'];
+			$contact = ( is_array( $data ) && isset( $data[0] ) ) ? $data[0] : $data;
+			return $this->update_existing_customer_by_external_id( $contact, $customer_data );
 		} else {
 			// Customer doesn't exist - try to import them.
 			return $this->import_single_customer( $customer_data );
@@ -493,12 +495,12 @@ class ActiveTrail_API_Client {
 		$response_code = wp_remote_retrieve_response_code( $response );
 
 		if ( $response_code === 200 ) {
-			// Check if we got any results.
+			// Check if we got any results. Return full array so callers can choose by state (e.g. exclude Blocked).
 			if ( ! empty( $data ) && is_array( $data ) && count( $data ) > 0 ) {
-				// Customer found.
+				// Customer found - return all contacts for this email.
 				return array(
 					'exists'  => true,
-					'data'    => $data[0], // Take the first result
+					'data'    => $data,
 					'message' => esc_html__( 'Customer found', 'activetrail-for-woocommerce' ),
 				);
 			} else {
@@ -621,31 +623,7 @@ class ActiveTrail_API_Client {
 			);
 		}
 
-		// Prepare customer data with mapped email key, falling back to API payload fields.
-		$customer_email = $cart_data['customer_email'] ?? ( $cart_data['email'] ?? '' );
-		$customer_data  = array(
-			'email'     => $customer_email,
-			'firstName' => $cart_data['first_name'] ?? ( $cart_data['firstName'] ?? '' ),
-			'lastName'  => $cart_data['last_name'] ?? ( $cart_data['lastName'] ?? '' ),
-			'mobile'    => $cart_data['mobile'] ?? ( $cart_data['phone'] ?? ( $cart_data['sms'] ?? '' ) ),
-			'address'   => $cart_data['address'] ?? ( $cart_data['street'] ?? '' ),
-			'city'      => $cart_data['city'] ?? '',
-			'zip_code'  => $cart_data['zip_code'] ?? ( $cart_data['postcode'] ?? '' ),
-		);
-
-		// Add subscriptionStatus if present in cart_data.
-		if ( isset( $cart_data['subscriptionStatus'] ) ) {
-			$customer_data['subscriptionStatus'] = $cart_data['subscriptionStatus'];
-		}
-
-		$group_id = $cart_data['group_id'] ?? ( $cart_data['group'] ?? ( $cart_data['groupId'] ?? null ) );
-
-		// Call ensure_customer_exists with correct parameters.
-		$customer_result = $this->ensure_customer_exists( $customer_data, $group_id );
-		if ( ! $customer_result['success'] ) {
-			return $customer_result;
-		}
-
+		// Cart events are anonymous & read-only. Contacts are created or updated only on explicit user actions (registration / checkout).
 		$endpoint = '/commerce/Cart';
 		$response = $this->make_request( 'POST', $endpoint, $cart_data );
 
@@ -1196,10 +1174,12 @@ class ActiveTrail_API_Client {
 					)
 				);
 
-				// Try to get the existing customer and update.
+				// Try to get the existing customer and update. data may be array of contacts; use first.
 				$existing_customer = $this->get_customer_by_email( $customer_data['email'] );
 				if ( ! is_wp_error( $existing_customer ) && $existing_customer['exists'] ) {
-					return $this->update_existing_customer_by_external_id( $existing_customer['data'], $customer_data );
+					$data    = $existing_customer['data'];
+					$contact = ( is_array( $data ) && isset( $data[0] ) ) ? $data[0] : $data;
+					return $this->update_existing_customer_by_external_id( $contact, $customer_data );
 				}
 			}
 
@@ -2981,7 +2961,7 @@ class ActiveTrail_API_Client {
 		// Get the coupon token.
 		$coupon_token = $this->get_coupon_token();
 
-		// Get the catalog URL.
+		// Get the catalog URL (may be empty if feed not accessible).
 		$catalog_url = $this->get_catalog_url();
 
 		// Prepare the request data.
@@ -2989,9 +2969,13 @@ class ActiveTrail_API_Client {
 			'storeType'   => 'woocommerce',
 			'storeUrl'    => get_site_url(),
 			'couponToken' => $coupon_token,
-			'catalogUrl'  => $catalog_url,
 			'action'      => 'connect',
 		);
+
+		// Only include catalogUrl if it's not empty (API may require it or allow omission).
+		if ( ! empty( $catalog_url ) ) {
+			$data['catalogUrl'] = $catalog_url;
+		}
 
 		// Make the request.
 		$response = $this->make_request( 'POST', '/commerce/store', $data );
@@ -3079,13 +3063,169 @@ class ActiveTrail_API_Client {
 	}
 
 	/**
-	 * Get catalog URL for store connection
+	 * Disconnect store from ActiveTrail
+	 * Called on plugin deactivation/uninstall
 	 *
-	 * @return string
+	 * @return array Result with success/failure status
+	 */
+	public function disconnect_store() {
+		if ( empty( $this->api_key ) ) {
+			// No API key configured, nothing to disconnect.
+			return array(
+				'success' => true,
+				'message' => esc_html__( 'No API key configured, nothing to disconnect', 'activetrail-for-woocommerce' ),
+			);
+		}
+
+		// Get the coupon token.
+		$coupon_token = get_option( 'activetrail_coupon_token', '' );
+
+		// Get the catalog URL (may be empty).
+		$catalog_url = $this->get_catalog_url();
+
+		// Prepare the request data.
+		$data = array(
+			'storeType'   => 'woocommerce',
+			'storeUrl'    => get_site_url(),
+			'action'      => 'disconnect',
+		);
+
+		// Include optional fields if available.
+		if ( ! empty( $coupon_token ) ) {
+			$data['couponToken'] = $coupon_token;
+		}
+
+		// Only include catalogUrl if it's not empty.
+		if ( ! empty( $catalog_url ) ) {
+			$data['catalogUrl'] = $catalog_url;
+		}
+
+		// Log the payload (without headers / API key) for debugging.
+		if ( function_exists( 'activetrail_logger' ) ) {
+			$log_data = $data;
+
+			// Optionally mask coupon token a bit so שלא נרשום אותו מלא בלוגים.
+			if ( isset( $log_data['couponToken'] ) && is_string( $log_data['couponToken'] ) ) {
+				$token = $log_data['couponToken'];
+				if ( strlen( $token ) > 8 ) {
+					$log_data['couponToken'] = substr( $token, 0, 4 ) . '****' . substr( $token, -4 );
+				}
+			}
+
+			activetrail_logger()->info(
+				'Store disconnect payload (sanitized): ' . wp_json_encode( $log_data ),
+				'SETTINGS'
+			);
+		}
+
+		// Make the request with short timeout to avoid blocking admin UX.
+		// Use wp_remote_request directly to set custom timeout.
+		$url = self::API_BASE_URL . '/commerce/store';
+		$headers = array(
+			'Authorization' => $this->api_key, // ActiveTrail uses simple token, not Bearer.
+			'Content-Type'  => 'application/json',
+			'Accept'        => 'application/json',
+			'User-Agent'    => 'ActiveTrail-WooCommerce/' . ACTIVETRAIL_WC_VERSION,
+		);
+
+		$response = wp_remote_request(
+			$url,
+			array(
+				'method'          => 'POST',
+				'headers'         => $headers,
+				'body'            => wp_json_encode( $data ),
+				'timeout'         => 5, // Short timeout to avoid blocking admin UX.
+				'connect_timeout' => 3, // Short connect timeout.
+				'sslverify'       => true,
+			)
+		);
+
+		if ( is_wp_error( $response ) ) {
+			// Log minimal error without secrets, fail silently.
+			$error_message = $response->get_error_message();
+			if ( function_exists( 'activetrail_logger' ) ) {
+				activetrail_logger()->error( 'Store disconnect failed: ' . $error_message, 'SETTINGS' );
+			}
+			// Return success to avoid blocking admin UX.
+			return array(
+				'success' => true,
+				'message' => esc_html__( 'Disconnect attempted (API call failed silently)', 'activetrail-for-woocommerce' ),
+			);
+		}
+
+		$body          = wp_remote_retrieve_body( $response );
+		$response_data = json_decode( $body, true );
+		$response_code = wp_remote_retrieve_response_code( $response );
+
+		if ( in_array( $response_code, array( 200, 201 ) ) ) {
+			if ( function_exists( 'activetrail_logger' ) ) {
+				activetrail_logger()->info( 'Store disconnected successfully', 'SETTINGS' );
+			}
+			return array(
+				'success' => true,
+				'message' => esc_html__( 'Store disconnected successfully', 'activetrail-for-woocommerce' ),
+			);
+		} else {
+			// Log minimal error, fail silently.
+			$error_message = $this->extract_error_message( $response_data );
+			if ( function_exists( 'activetrail_logger' ) ) {
+				activetrail_logger()->error( 'Store disconnect failed: ' . $error_message, 'SETTINGS' );
+			}
+			// Return success to avoid blocking admin UX.
+			return array(
+				'success' => true,
+				'message' => esc_html__( 'Disconnect attempted (API returned error, but proceeding)', 'activetrail-for-woocommerce' ),
+			);
+		}
+	}
+
+	/**
+	 * Get catalog URL for store connection
+	 * Returns accessible feed URL or empty string if feed is not available
+	 *
+	 * @return string Feed URL or empty string if not accessible
 	 */
 	private function get_catalog_url() {
-		$site_url = get_site_url();
-		return trailingslashit( $site_url ) . 'activetrail-feed.xml';
+		// Check if product feed is enabled.
+		$settings = ActiveTrail_Settings::get_all();
+		if ( empty( $settings['enable_product_feed'] ) ) {
+			// Feed disabled, return empty string (API may accept empty or omit field).
+			return '';
+		}
+
+		// Generate feed URL using home_url (respects WordPress URL settings).
+		$feed_url = home_url( 'activetrail-feed.xml' );
+
+		// Test if URL is accessible (verify rewrite rules are working).
+		// Use a simple HEAD request with short timeout to check accessibility.
+		$test_response = wp_remote_head(
+			$feed_url,
+			array(
+				'timeout' => 3,
+				'sslverify' => false, // Allow self-signed certs for local dev
+			)
+		);
+
+		// If request failed or returned non-200, feed may not be accessible.
+		if ( is_wp_error( $test_response ) ) {
+			$this->log_api_error( 'Catalog URL Test', 'Feed URL not accessible: ' . $test_response->get_error_message(), array( 'url' => $feed_url ) );
+			// Return empty string - API may accept empty or we can omit the field.
+			return '';
+		}
+
+		$response_code = wp_remote_retrieve_response_code( $test_response );
+
+		// Treat 200 (OK) and common redirects (301/302) as valid for catalog URL.
+		// בסביבות לוקאליות / סטייג׳ינג הרבה פעמים יש 301 מ-http ל-https או להפניה פנימית,
+		// ואקטיב טרייל יודע לעקוב אחרי ההפניה, לכן מבחינתנו זה "תקין".
+		if ( ! in_array( (int) $response_code, array( 200, 301, 302 ), true ) ) {
+			$this->log_api_error( 'Catalog URL Test', 'Feed URL returned unsupported status: ' . $response_code, array( 'url' => $feed_url ) );
+			// Return empty string - feed not accessible.
+			return '';
+		}
+
+		// URL is accessible (or redirected safely), return it.
+		return $feed_url;
 	}
 
 	/**
