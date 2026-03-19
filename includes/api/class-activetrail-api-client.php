@@ -3186,46 +3186,7 @@ class ActiveTrail_API_Client {
 	 * @return string Feed URL or empty string if not accessible
 	 */
 	private function get_catalog_url() {
-		// Check if product feed is enabled.
-		$settings = ActiveTrail_Settings::get_all();
-		if ( empty( $settings['enable_product_feed'] ) ) {
-			// Feed disabled, return empty string (API may accept empty or omit field).
-			return '';
-		}
-
-		// Generate feed URL using home_url (respects WordPress URL settings).
-		$feed_url = home_url( 'activetrail-feed.xml' );
-
-		// Test if URL is accessible (verify rewrite rules are working).
-		// Use a simple HEAD request with short timeout to check accessibility.
-		$test_response = wp_remote_head(
-			$feed_url,
-			array(
-				'timeout' => 3,
-				'sslverify' => false, // Allow self-signed certs for local dev
-			)
-		);
-
-		// If request failed or returned non-200, feed may not be accessible.
-		if ( is_wp_error( $test_response ) ) {
-			$this->log_api_error( 'Catalog URL Test', 'Feed URL not accessible: ' . $test_response->get_error_message(), array( 'url' => $feed_url ) );
-			// Return empty string - API may accept empty or we can omit the field.
-			return '';
-		}
-
-		$response_code = wp_remote_retrieve_response_code( $test_response );
-
-		// Treat 200 (OK) and common redirects (301/302) as valid for catalog URL.
-		// בסביבות לוקאליות / סטייג׳ינג הרבה פעמים יש 301 מ-http ל-https או להפניה פנימית,
-		// ואקטיב טרייל יודע לעקוב אחרי ההפניה, לכן מבחינתנו זה "תקין".
-		if ( ! in_array( (int) $response_code, array( 200, 301, 302 ), true ) ) {
-			$this->log_api_error( 'Catalog URL Test', 'Feed URL returned unsupported status: ' . $response_code, array( 'url' => $feed_url ) );
-			// Return empty string - feed not accessible.
-			return '';
-		}
-
-		// URL is accessible (or redirected safely), return it.
-		return $feed_url;
+		return home_url( 'activetrail-feed.xml' );
 	}
 
 	/**
