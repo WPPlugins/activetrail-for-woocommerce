@@ -925,10 +925,6 @@ msgstr ""
 msgid "Français"
 msgstr ""
 
-# Additional button translations for different languages
-msgid "בדוק חיבור"
-msgstr ""
-
 msgid "Probar conexión"
 msgstr ""
 
@@ -953,6 +949,33 @@ msgstr ""
 msgid "Enregistrer le groupe"
 msgstr ""
 
+msgid "Connect Store"
+msgstr ""
+
+msgid "Connecting..."
+msgstr ""
+
+msgid "Store connected successfully!"
+msgstr ""
+
+msgid "חבר חנות"
+msgstr ""
+
+msgid "Conectar tienda"
+msgstr ""
+
+msgid "Connecter la boutique"
+msgstr ""
+
+msgid "Store connected successfully!"
+msgstr ""
+
 # New button translations
 msgid "Full Guide"
+msgstr ""
+
+msgid "Connecting the store will be able after saving all the changes by clicking on the blue button in the bottom of the page"
+msgstr ""
+
+msgid "Toggle synchronization"
 msgstr ""

@@ -1532,8 +1532,6 @@ class ActiveTrail_Cart_Handler {
 			'url'                => wc_get_cart_url(),
 			'lastUpdate'         => gmdate( 'c' ), // ISO 8601 format
 			'purchaseType'       => 'online',
-			// Cart events are anonymous & read-only; consent/contact are set only on registration or checkout.
-			'createContact'      => empty( $external_id ), // Do not ask to create when we already have an externalId.
 			'group'              => ! empty( $settings['group_id'] ) ? intval( $settings['group_id'] ) : null, // Added group from settings key 'group_id'
 		);
 

@@ -3,7 +3,7 @@
  * Plugin Name: ActiveTrail for WooCommerce
  * Plugin URI: https://wordpress.org/plugins/activetrail-for-woocommerce/
  * Description: Integrate WooCommerce store with ActiveTrail API for marketing automation, customer sync, and dynamic coupons.
- * Version: 1.0.3
+ * Version: 1.1.7
  * Author: ActiveTrail
  * Author URI: https://www.activetrail.com
  * Text Domain: activetrail-for-woocommerce
@@ -26,7 +26,7 @@ if (!defined('ABSPATH')) {
 }
 
 // Define plugin constants.
-define('ACTIVETRAIL_WC_VERSION', '1.0.0');
+define('ACTIVETRAIL_WC_VERSION', '1.1.7');
 define('ACTIVETRAIL_WC_PLUGIN_FILE', __FILE__);
 define('ACTIVETRAIL_WC_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('ACTIVETRAIL_WC_PLUGIN_URL', plugin_dir_url(__FILE__));
@@ -1835,6 +1835,11 @@ function activetrail_wc_activate() {
     // Create or update custom database tables and store DB schema version.
     activetrail_wc_create_tables();
     update_option( 'activetrail_wc_db_version', ACTIVETRAIL_WC_VERSION );
+
+    // Flush rewrite rules so /activetrail-feed.xml resolves immediately after activation.
+    add_rewrite_rule( '^activetrail-feed\.xml$', 'index.php?activetrail_feed=xml', 'top' );
+    add_rewrite_rule( '^activetrail-feed\.json$', 'index.php?activetrail_feed=json', 'top' );
+    flush_rewrite_rules();
 }
 
 /**
@@ -1953,6 +1958,8 @@ function activetrail_wc_send_disconnect() {
  * Plugin deactivation hook
  */
 function activetrail_wc_deactivate() {
+    global $wpdb;
+
     // Send disconnect API call.
     activetrail_wc_send_disconnect();
 
@@ -1961,6 +1968,41 @@ function activetrail_wc_deactivate() {
     wp_clear_scheduled_hook('activetrail_process_event_queue');
     wp_clear_scheduled_hook('activetrail_clean_expired_coupons');
     wp_clear_scheduled_hook('activetrail_debounced_cart_sync');
+
+    // Delete all plugin options.
+    $options = array(
+        'activetrail_wc_settings',
+        'activetrail_api_key',
+        'activetrail_group_id',
+        'activetrail_store_status',
+        'activetrail_language',
+        'activetrail_order_statuses',
+        'activetrail_enable_checkout_consent',
+        'activetrail_consent_text',
+        'activetrail_consent_checked_by_default',
+        'activetrail_consent_required',
+        'activetrail_sync_without_consent',
+        'activetrail_enable_cart_tracking',
+        'activetrail_enable_product_feed',
+        'activetrail_feed_title',
+        'activetrail_feed_description',
+        'activetrail_debug_mode',
+        'activetrail_historical_sync_status',
+        'activetrail_status_mapping',
+    );
+    foreach ( $options as $option ) {
+        delete_option( $option );
+    }
+
+    // Delete any remaining options with the activetrail prefix.
+    // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
+    $wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE 'activetrail_%'" );
+
+    // Remove transients.
+    // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
+    $wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE '_transient_activetrail_%'" );
+    // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
+    $wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE '_transient_timeout_activetrail_%'" );
 }
 
 /**

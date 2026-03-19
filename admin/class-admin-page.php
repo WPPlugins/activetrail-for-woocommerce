@@ -75,6 +75,7 @@ class ActiveTrail_Admin_Page {
         // Add AJAX handlers.
         add_action('wp_ajax_activetrail_save_group', array($this, 'ajax_save_group'));
         add_action('wp_ajax_activetrail_save_api_key', array($this, 'ajax_save_api_key'));
+        add_action('wp_ajax_activetrail_connect_store', array($this, 'ajax_connect_store'));
         add_action('wp_ajax_activetrail_get_debug_info', array($this, 'ajax_get_debug_info'));
         add_action('wp_ajax_activetrail_test_api', array($this, 'ajax_test_api'));
         add_action('wp_ajax_activetrail_get_groups', array($this, 'ajax_get_groups'));
@@ -99,11 +100,51 @@ class ActiveTrail_Admin_Page {
     public function settings_tab_content() {
         // Switch to plugin's language setting and reload text domain for translations.
         $this->switch_to_plugin_language();
-        
+
         // Add sub-navigation tabs.
         $this->output_sub_navigation();
-        
-        woocommerce_admin_fields($this->get_settings());
+
+        // Split settings into three buckets: before Group, Group section, and everything after.
+        $pre_group    = array();
+        $group_section = array();
+        $post_group   = array();
+
+        $in_group   = false;
+        $group_done = false;
+
+        foreach ( $this->get_settings() as $setting ) {
+            $id   = isset( $setting['id'] )   ? $setting['id']   : '';
+            $type = isset( $setting['type'] ) ? $setting['type'] : '';
+
+            if ( 'title' === $type && 'activetrail_group_settings' === $id ) {
+                $in_group = true;
+                $group_section[] = $setting;
+            } elseif ( 'sectionend' === $type && 'activetrail_group_settings' === $id ) {
+                $group_section[] = $setting;
+                $in_group  = false;
+                $group_done = true;
+            } elseif ( $in_group ) {
+                $group_section[] = $setting;
+            } elseif ( $group_done ) {
+                $post_group[] = $setting;
+            } else {
+                $pre_group[] = $setting;
+            }
+        }
+
+        // Render pre-Group sections (Language, API, etc.).
+        woocommerce_admin_fields( $pre_group );
+
+        // Render Group section wrapped in a div.
+        // Lock the section if no API key is saved yet.
+        $api_key_saved    = get_option( 'activetrail_api_key', '' );
+        $group_lock_class = empty( $api_key_saved ) ? ' at-group-locked' : '';
+        echo '<div id="activetrail-group-section-wrapper" class="' . esc_attr( ltrim( $group_lock_class ) ) . '">';
+        woocommerce_admin_fields( $group_section );
+        echo '</div>';
+
+        // Render remaining sections (Order Sync, Checkout, etc.).
+        woocommerce_admin_fields( $post_group );
     }
 
     /**
@@ -232,6 +273,13 @@ class ActiveTrail_Admin_Page {
                 'id' => 'activetrail_settings'
             ),
 
+            // Close the table opened by the global title above so subsequent sections
+            // are at the top level and our wrapper <div> injections produce valid HTML.
+            array(
+                'type' => 'sectionend',
+                'id'   => 'activetrail_settings',
+            ),
+
             // Language Settings Section.
             array(
                 'name' => esc_html__('Language Settings', 'activetrail-for-woocommerce'),
@@ -277,21 +325,31 @@ class ActiveTrail_Admin_Page {
             ),
 
             array(
-                'name' => esc_html__('Group ID', 'activetrail-for-woocommerce'),
-                'type' => 'activetrail_group_select',
-                'desc' => esc_html__('Select the ActiveTrail group where customers will be added.', 'activetrail-for-woocommerce'),
-                'id' => 'activetrail_group_id',
+                'type' => 'sectionend',
+                'id' => 'activetrail_api_settings'
+            ),
+
+            // Group Section.
+            array(
+                'name' => esc_html__('Group', 'activetrail-for-woocommerce'),
+                'type' => 'title',
+                'id'   => 'activetrail_group_settings'
+            ),
+
+            array(
+                'name'    => esc_html__('Group ID', 'activetrail-for-woocommerce'),
+                'type'    => 'activetrail_group_select',
+                'desc'    => esc_html__('Select the ActiveTrail group where customers will be added.', 'activetrail-for-woocommerce'),
+                'id'      => 'activetrail_group_id',
                 'options' => $this->get_groups_options(),
                 'default' => $current_settings['group_id'],
-                'css' => 'min-width:300px;',
+                'css'     => 'min-width:300px;',
                 'required' => true
             ),
 
-
-
             array(
                 'type' => 'sectionend',
-                'id' => 'activetrail_api_settings'
+                'id'   => 'activetrail_group_settings'
             ),
 
             // Order Sync Section.
@@ -571,6 +629,9 @@ class ActiveTrail_Admin_Page {
             }
         }
         
+        // Always append "Load more" as the last option so it is visible even before JS runs.
+        $groups_options['__load_more__'] = esc_html__( '── Load more... ──', 'activetrail-for-woocommerce' );
+
         return $groups_options;
     }
 
@@ -796,7 +857,6 @@ class ActiveTrail_Admin_Page {
                 'loading_groups' => esc_html__('Loading groups...', 'activetrail-for-woocommerce'),
                 'groups_loaded' => esc_html__('Groups loaded successfully', 'activetrail-for-woocommerce'),
                 'groups_failed' => esc_html__('Failed to load groups:', 'activetrail-for-woocommerce'),
-                'test_connection' => esc_html__('Test Connection', 'activetrail-for-woocommerce'),
                 'refresh_groups' => esc_html__('Refresh Groups', 'activetrail-for-woocommerce'),
                 'copy' => esc_html__('Copy', 'activetrail-for-woocommerce'),
                 'product_feed_urls' => esc_html__('Product Feed URLs:', 'activetrail-for-woocommerce'),
@@ -812,16 +872,23 @@ class ActiveTrail_Admin_Page {
                 'saving_and_switching' => esc_html__('Saving settings and switching language', 'activetrail-for-woocommerce'),
                 'saving' => esc_html__('Saving...', 'activetrail-for-woocommerce'),
                 // Additional button translations for different languages.
-                'test_connection_hebrew' => esc_html__('בדוק חיבור', 'activetrail-for-woocommerce'),
-                'test_connection_spanish' => esc_html__('Probar conexión', 'activetrail-for-woocommerce'),
-                'test_connection_french' => esc_html__('Tester la connexion', 'activetrail-for-woocommerce'),
                 'refresh_groups_hebrew' => esc_html__('רענן קבוצות', 'activetrail-for-woocommerce'),
                 'refresh_groups_spanish' => esc_html__('Actualizar grupos', 'activetrail-for-woocommerce'),
                 'refresh_groups_french' => esc_html__('Actualiser les groupes', 'activetrail-for-woocommerce'),
                 'save_group_hebrew' => esc_html__('שמור קבוצה', 'activetrail-for-woocommerce'),
                 'save_group_spanish' => esc_html__('Guardar grupo', 'activetrail-for-woocommerce'),
                 'save_group_french' => esc_html__('Enregistrer le groupe', 'activetrail-for-woocommerce'),
-            )
+                'connect_store' => esc_html__('Connect Store', 'activetrail-for-woocommerce'),
+                'connect_store_hebrew' => esc_html__('חבר חנות', 'activetrail-for-woocommerce'),
+                'connect_store_spanish' => esc_html__('Conectar tienda', 'activetrail-for-woocommerce'),
+                'connect_store_french' => esc_html__('Connecter la boutique', 'activetrail-for-woocommerce'),
+                'connecting_store' => esc_html__('Connecting...', 'activetrail-for-woocommerce'),
+                'store_connected' => esc_html__('Store connected successfully!', 'activetrail-for-woocommerce'),
+                'store_connected_hebrew' => 'החנות מחוברת בהצלחה!',
+                'store_connected_spanish' => '¡Tienda conectada exitosamente!',
+                'store_connected_french' => 'Boutique connectée avec succès !',
+            ),
+            'store_is_connected' => ( get_option('activetrail_store_status') === 'connected' ),
         ));
     }
 
@@ -2434,18 +2501,22 @@ class ActiveTrail_Admin_Page {
                         nonce: nonce
                     },
                     success: function(response) {
-                        if (response && response.success && response.data) {
+                        if (response && response.success && response.data && response.data.groups) {
                             \$groupSelect.empty();
                             var selectGroupText = '{$select_group}';
                             \$groupSelect.append(jQuery('<option></option>').attr('value', '').text(selectGroupText));
                             
-                            jQuery.each(response.data, function(index, group) {
+                            jQuery.each(response.data.groups, function(index, group) {
                                 var option = jQuery('<option></option>').attr('value', group.id).text(group.name);
                                 if (group.id == originalValue) {
                                     option.attr('selected', 'selected');
                                 }
                                 \$groupSelect.append(option);
                             });
+                            
+                            // Always append Load-more so user can page through groups.
+                            \$groupSelect.data('at-page', 1);
+                            \$groupSelect.append(jQuery('<option></option>').attr('value', '__load_more__').text('\u2500\u2500 Load more... \u2500\u2500'));
                             
                             console.log('[ActiveTrail] Groups dropdown refreshed successfully');
                         } else {
@@ -2507,6 +2578,8 @@ class ActiveTrail_Admin_Page {
                         if (response && response.success) {
                             \$status.html('<div class=\"notice notice-success inline\"><p>✅ {$api_key_saved}</p></div>');
                             refreshGroupsDropdown();
+                            // Unlock the Group ID section now that the API key is saved
+                            \$('#activetrail-group-section-wrapper').removeClass('at-group-locked');
                         } else {
                             var errorMessage = (response && response.data) ? response.data : 'Unknown error';
                             if (typeof errorMessage === 'object' && errorMessage.message) {
@@ -2610,6 +2683,13 @@ class ActiveTrail_Admin_Page {
                                 group_name: selectedText,
                                 timestamp: new Date().toISOString()
                             });
+                            // Show Connect Store section now that a group is saved
+                            \$('#activetrail-connect-store-section-wrapper').slideDown(300);
+                            // Enable Connect Store button now that a group is saved
+                            var \$connectBtn = \$('#activetrail-connect-store-btn');
+                            if (!\$connectBtn.hasClass('at-connect-ready')) {
+                                \$connectBtn.prop('disabled', false).addClass('at-connect-ready');
+                            }
                         } else {
                             \$status.html('<div class=\"notice notice-error inline\"><p>' + (response.data || 'Unknown error') + '</p></div>');
                         }
@@ -2727,6 +2807,8 @@ class ActiveTrail_Admin_Page {
         add_action('woocommerce_admin_field_activetrail_status_table', array($this, 'output_status_table_field'));
         add_action('woocommerce_admin_field_activetrail_export_feeds', array($this, 'output_export_feeds_field'));
         add_action('woocommerce_admin_field_activetrail_historical_sync', array($this, 'output_historical_sync_field'));
+        add_action('woocommerce_admin_field_activetrail_connect_store_button', array($this, 'output_connect_store_button_field'));
+
 
         // add_action('woocommerce_admin_field_activetrail_coupon_manager', array($this, 'output_coupon_manager_field'));.
         
@@ -2779,27 +2861,60 @@ class ActiveTrail_Admin_Page {
                 $save_key_label = 'Enregistrer la clé';
                 break;
         }
-        
+
+        // Connect Store button label/style.
+        $connect_store_label = 'Connect Store';
+        switch ( $current_language ) {
+            case 'he_IL': $connect_store_label = 'חבר חנות'; break;
+            case 'es_ES': $connect_store_label = 'Conectar tienda'; break;
+            case 'fr_FR': $connect_store_label = 'Connecter la boutique'; break;
+        }
+        $store_connected_label = 'Store connected successfully!';
+        switch ( $current_language ) {
+            case 'he_IL': $store_connected_label = 'החנות מחוברת בהצלחה!'; break;
+            case 'es_ES': $store_connected_label = '¡Tienda conectada exitosamente!'; break;
+            case 'fr_FR': $store_connected_label = 'Boutique connectée avec succès !'; break;
+        }
+        $store_is_connected = ( get_option( 'activetrail_store_status' ) === 'connected' );
+        $group_is_saved     = ! empty( ActiveTrail_Settings::get( 'group_id' ) ) || ! empty( get_option( 'activetrail_group_id' ) );
+
+        if ( $store_is_connected ) {
+            $connect_btn_label    = $store_connected_label;
+            $connect_btn_class    = 'button button-primary at-connect-ready';
+            $connect_btn_style    = 'white-space: nowrap; pointer-events: none; cursor: default;';
+            $connect_btn_disabled = false;
+        } elseif ( $group_is_saved ) {
+            $connect_btn_label    = $connect_store_label;
+            $connect_btn_class    = 'button button-primary at-connect-ready';
+            $connect_btn_style    = 'white-space: nowrap;';
+            $connect_btn_disabled = false;
+        } else {
+            $connect_btn_label    = $connect_store_label;
+            $connect_btn_class    = 'button button-primary';
+            $connect_btn_style    = 'white-space: nowrap;';
+            $connect_btn_disabled = true;
+        }
+
         // Get current value.
         $current_value = get_option($field_key, $default_value);
-        
+
         ?>
         <tr valign="top">
             <th scope="row" class="titledesc">
                 <label for="<?php echo esc_attr($field_key); ?>">
-                    <?php echo esc_html($field_name); ?> 
+                    <?php echo esc_html($field_name); ?>
                     <span class="required" style="color: #dc3232;">*</span>
                 </label>
             </th>
             <td class="forminp">
                 <fieldset>
                     <legend class="screen-reader-text"><span><?php echo esc_html($field_name); ?></span></legend>
-                    
+
                     <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 10px;">
-                        <input 
-                            type="password" 
-                            name="<?php echo esc_attr($field_key); ?>" 
-                            id="<?php echo esc_attr($field_key); ?>" 
+                        <input
+                            type="password"
+                            name="<?php echo esc_attr($field_key); ?>"
+                            id="<?php echo esc_attr($field_key); ?>"
                             value="<?php echo esc_attr($current_value); ?>"
                             style="<?php echo esc_attr($css); ?>"
                             class="activetrail-api-key-field"
@@ -2807,18 +2922,30 @@ class ActiveTrail_Admin_Page {
                             required
                             aria-required="true"
                         />
-                        
-                        <button 
-                            type="button" 
-                            id="activetrail-save-api-key-btn" 
+
+                        <button
+                            type="button"
+                            id="activetrail-save-api-key-btn"
                             class="button button-primary"
                             style="white-space: nowrap;"
                         >
                             <?php echo esc_html($save_key_label); ?>
                         </button>
+
+                        <button
+                            type="button"
+                            id="activetrail-connect-store-btn"
+                            class="<?php echo esc_attr( $connect_btn_class ); ?>"
+                            style="<?php echo esc_attr( $connect_btn_style ); ?>"
+                            <?php echo $connect_btn_disabled ? 'disabled' : ''; ?>
+                        >
+                            <?php echo esc_html( $connect_btn_label ); ?>
+                        </button>
+
+                        <span id="activetrail-api-key-status" style="flex: 1; min-width: 0;"></span>
+                        <span id="activetrail-connect-store-status"></span>
+
                     </div>
-                    
-                    <div id="activetrail-api-key-status" style="margin: 5px 0;"></div>
                     
                     <?php if (!empty($description)): ?>
                         <p class="description"><?php echo esc_html($description); ?></p>
@@ -2831,6 +2958,58 @@ class ActiveTrail_Admin_Page {
         // JavaScript moved to wp_add_inline_script in enqueue_admin_scripts()
         ?>
         <?php
+    }
+
+    /**
+     * Output opening wrapper div for a collapsible section.
+     *
+     * @param array $value Field configuration.
+     */
+    public function output_section_wrapper_start( $value ) {
+        $id      = isset( $value['id'] ) ? $value['id'] : '';
+        $visible = ! empty( $value['visible'] );
+        $style   = $visible ? '' : ' style="display:none;"';
+        echo '<div id="' . esc_attr( $id ) . '"' . $style . '>';
+    }
+
+    /**
+     * Output closing wrapper div for a collapsible section.
+     *
+     * @param array $value Field configuration.
+     */
+    public function output_section_wrapper_end( $value ) {
+        echo '</div>';
+    }
+
+    /**
+     * Open the Group section wrapper div (fires after API settings table closes).
+     */
+    public function output_group_section_wrapper_open() {
+        echo '<div id="activetrail-group-section-wrapper">';
+    }
+
+    /**
+     * Close Group wrapper and open Connect Store wrapper (fires after Group settings table closes).
+     */
+    public function output_group_section_wrapper_close_connect_open() {
+        echo '</div>';
+        echo '<div id="activetrail-connect-store-section-wrapper">';
+    }
+
+    /**
+     * Close the Connect Store section wrapper div (fires after Connect Store settings table closes).
+     */
+    public function output_connect_store_section_wrapper_close() {
+        echo '</div>';
+    }
+
+    /**
+     * Output Connect Store button field.
+     *
+     * @param array $value Field configuration.
+     */
+    public function output_connect_store_button_field( $value ) {
+        // Button has been moved to the API Key field row.
     }
 
     /**
@@ -2871,10 +3050,12 @@ class ActiveTrail_Admin_Page {
                             aria-required="true"
                         >
                             <?php foreach ($options as $option_key => $option_value): ?>
+                                <?php if ( $option_key === '__load_more__' ) continue; ?>
                                 <option value="<?php echo esc_attr($option_key); ?>" <?php selected($current_value, $option_key); ?>>
                                     <?php echo esc_html($option_value); ?>
                                 </option>
                             <?php endforeach; ?>
+                            <option value="__load_more__"><?php esc_html_e( '── Load more... ──', 'activetrail-for-woocommerce' ); ?></option>
                         </select>
                         
                         <button 
@@ -2885,11 +3066,10 @@ class ActiveTrail_Admin_Page {
                         >
                             <?php esc_html_e('Save Group', 'activetrail-for-woocommerce'); ?>
                         </button>
-                        
+
+                        <span id="activetrail-group-status" style="flex: 1; min-width: 0;"></span>
 
                     </div>
-                    
-                    <div id="activetrail-group-status" style="margin: 5px 0;"></div>
                     
                     <?php if (!empty($description)): ?>
                         <p class="description"><?php echo esc_html($description); ?></p>
@@ -2909,178 +3089,164 @@ class ActiveTrail_Admin_Page {
      *
      * @param array $value Field configuration.
      */
-    public function output_status_table_field($value) {
-        $field_key = $value['id'];
-        $field_name = $value['name'];
-        $description = $value['desc'];
-        $default_mapping = $value['default'];
-        
-        // Get detailed status information.
+    public function output_status_table_field( $value ) {
+        $field_key        = $value['id'];
+        $field_name       = $value['name'];
+        $description      = $value['desc'];
+
         $detailed_statuses = ActiveTrail_Settings::get_order_statuses_detailed();
-        $current_mapping = ActiveTrail_Settings::get_status_mapping();
-        
+        $current_settings  = ActiveTrail_Settings::get_all();
+        $enabled_statuses  = isset( $current_settings['order_statuses'] ) ? $current_settings['order_statuses'] : array();
+
+        // Group statuses by WC category.
+        $grouped_statuses = array();
+        foreach ( $detailed_statuses as $status_key => $status_info ) {
+            $cat = $status_info['category'];
+            if ( ! isset( $grouped_statuses[ $cat ] ) ) {
+                $grouped_statuses[ $cat ] = array();
+            }
+            $grouped_statuses[ $cat ][ $status_key ] = $status_info;
+        }
+
+        $super_groups = array(
+            'pending_group' => array(
+                'categories' => array( 'pending', 'on-hold' ),
+                'label'      => esc_html__( 'Pending Orders', 'activetrail-for-woocommerce' ),
+            ),
+            'active_group' => array(
+                'categories' => array( 'processing' ),
+                'label'      => esc_html__( 'Active Orders', 'activetrail-for-woocommerce' ),
+            ),
+            'completed_group' => array(
+                'categories' => array( 'completed' ),
+                'label'      => esc_html__( 'Completed Orders', 'activetrail-for-woocommerce' ),
+            ),
+            'cancelled_group' => array(
+                'categories' => array( 'cancelled', 'failed', 'refunded' ),
+                'label'      => esc_html__( 'Cancelled/Failed Orders', 'activetrail-for-woocommerce' ),
+            ),
+            'custom_group' => array(
+                'categories' => array( 'custom' ),
+                'label'      => esc_html__( 'Custom Statuses', 'activetrail-for-woocommerce' ),
+            ),
+        );
+
+        $badge_labels = array(
+            'pending'    => esc_html__( 'Pending',   'activetrail-for-woocommerce' ),
+            'on-hold'    => esc_html__( 'Pending',   'activetrail-for-woocommerce' ),
+            'processing' => esc_html__( 'Active',    'activetrail-for-woocommerce' ),
+            'completed'  => esc_html__( 'Completed', 'activetrail-for-woocommerce' ),
+            'cancelled'  => esc_html__( 'Cancelled', 'activetrail-for-woocommerce' ),
+            'failed'     => esc_html__( 'Cancelled', 'activetrail-for-woocommerce' ),
+            'refunded'   => esc_html__( 'Cancelled', 'activetrail-for-woocommerce' ),
+            'custom'     => esc_html__( 'Custom',    'activetrail-for-woocommerce' ),
+        );
         ?>
         <tr valign="top">
-            <th scope="row" class="titledesc">
-                <label><?php echo esc_html($field_name); ?></label>
-            </th>
-            <td class="forminp">
+            <td colspan="2" class="forminp" style="padding-left: 0; padding-right: 0;">
                 <fieldset>
-                    <legend class="screen-reader-text"><span><?php echo esc_html($field_name); ?></span></legend>
-                    
-                    <?php if (!empty($description)): ?>
-                        <p class="description" style="margin-bottom: 15px;"><?php echo esc_html($description); ?></p>
+                    <legend class="screen-reader-text"><span><?php echo esc_html( $field_name ); ?></span></legend>
+
+                    <?php if ( ! empty( $description ) ) : ?>
+                        <p class="description" style="margin-bottom: 15px;"><?php echo esc_html( $description ); ?></p>
                     <?php endif; ?>
-                    
+
                     <div class="activetrail-status-table-container">
-                        <table class="widefat activetrail-status-table" style="margin-bottom: 20px;">
+                        <table class="activetrail-status-table">
                             <thead>
-                                <tr>
-                                    <th><?php esc_html_e('Category', 'activetrail-for-woocommerce'); ?></th>
-                                    <th><?php esc_html_e('Orders', 'activetrail-for-woocommerce'); ?></th>
-                                    <th><?php esc_html_e('Description', 'activetrail-for-woocommerce'); ?></th>
-                                    <th><?php esc_html_e('Status', 'activetrail-for-woocommerce'); ?></th>
+                                <tr class="activetrail-status-table-head">
+                                    <th class="col-sync"><?php esc_html_e( 'Sync', 'activetrail-for-woocommerce' ); ?></th>
+                                    <th class="col-status"><?php esc_html_e( 'Status', 'activetrail-for-woocommerce' ); ?></th>
+                                    <th class="col-desc"><?php esc_html_e( 'Description', 'activetrail-for-woocommerce' ); ?></th>
+                                    <th class="col-orders"><?php esc_html_e( 'Orders', 'activetrail-for-woocommerce' ); ?></th>
+                                    <th class="col-category"><?php esc_html_e( 'Category', 'activetrail-for-woocommerce' ); ?></th>
                                 </tr>
                             </thead>
                             <tbody>
-                                <?php 
-                                // Group statuses by category.
-                                $grouped_statuses = array();
-                                foreach ($detailed_statuses as $status_key => $status_info) {
-                                    $category = $status_info['category'];
-                                    if (!isset($grouped_statuses[$category])) {
-                                        $grouped_statuses[$category] = array();
+                                <?php foreach ( $super_groups as $super_key => $super_group ) :
+                                    $has_statuses = false;
+                                    foreach ( $super_group['categories'] as $cat ) {
+                                        if ( isset( $grouped_statuses[ $cat ] ) ) { $has_statuses = true; break; }
                                     }
-                                    $grouped_statuses[$category][$status_key] = $status_info;
-                                }
-                                
-                                // Define category order and labels.
-                                // Each status gets its own category label for clearer display.
-                                $category_labels = array(
-                                    'pending' => esc_html__('Pending', 'activetrail-for-woocommerce'),
-                                    'processing' => esc_html__('Processing', 'activetrail-for-woocommerce'),
-                                    'on-hold' => esc_html__('On Hold', 'activetrail-for-woocommerce'),
-                                    'completed' => esc_html__('Completed', 'activetrail-for-woocommerce'),
-                                    'cancelled' => esc_html__('Cancelled', 'activetrail-for-woocommerce'),
-                                    'refunded' => esc_html__('Refunded', 'activetrail-for-woocommerce'),
-                                    'failed' => esc_html__('Failed', 'activetrail-for-woocommerce'),
-                                    'custom' => esc_html__('Custom Statuses', 'activetrail-for-woocommerce')
-                                );
-                                
-                                // Order: pending statuses first, then active, completed, then cancelled/failed/refunded, then custom.
-                                $category_order = array('pending', 'on-hold', 'processing', 'completed', 'cancelled', 'failed', 'refunded', 'custom');
-                                
-                                foreach ($category_order as $category):
-                                    if (!isset($grouped_statuses[$category])) continue;
-                                    
-                                    // Category header.
+                                    if ( ! $has_statuses ) continue;
                                     ?>
-                                    <tr class="activetrail-category-header">
-                                        <td colspan="4" style="background: #f9f9f9; font-weight: bold; padding: 8px;">
-                                            <?php echo esc_html($category_labels[$category]); ?>
-                                        </td>
+                                    <tr class="activetrail-group-header activetrail-group-<?php echo esc_attr( $super_key ); ?>">
+                                        <td colspan="5"><?php echo esc_html( $super_group['label'] ); ?></td>
                                     </tr>
-                                    <?php
-                                    
-                                    foreach ($grouped_statuses[$category] as $status_key => $status_info):
-                                        // Check if this status is enabled in current settings.
-                                        $current_settings = ActiveTrail_Settings::get_all();
-                                        $enabled_statuses = isset($current_settings['order_statuses']) ? $current_settings['order_statuses'] : array();
-                                        
-                                        // Backward compatibility: if empty array, treat as all enabled.
-                                        $is_synced = empty($enabled_statuses) || in_array($status_key, $enabled_statuses, true);
-                                        
-                                        $row_class = $status_info['is_custom'] ? 'custom-status' : 'default-status';
-                                        $row_class .= $is_synced ? ' sync-enabled' : ' sync-disabled';
-                                        ?>
-                                        <tr class="<?php echo esc_attr($row_class); ?>">
-                                            <td>
-                                                <span class="category-badge category-<?php echo esc_attr($category); ?>">
-                                                    <?php 
-                                                    // Show category label - now each status has its own category.
-                                                    $category_display = isset($category_labels[$category]) 
-                                                        ? $category_labels[$category] 
-                                                        : esc_html(ucfirst(str_replace('-', ' ', $category)));
-                                                    echo esc_html($category_display);
-                                                    ?>
-                                                </span>
-                                            </td>
-                                            <td style="text-align: center;">
-                                                <span class="order-count"><?php echo esc_html($status_info['order_count']); ?></span>
-                                            </td>
-                                            <td>
-                                                <?php echo esc_html($status_info['description']); ?>
-                                            </td>
-                                            <td>
-                                                <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
-                                                    <input 
-                                                        type="checkbox" 
-                                                        name="<?php echo esc_attr($field_key); ?>[<?php echo esc_attr($status_key); ?>][sync]"
-                                                        value="1"
-                                                        <?php checked($is_synced, true); ?>
-                                                        class="activetrail-status-checkbox"
+                                    <?php foreach ( $super_group['categories'] as $category ) :
+                                        if ( ! isset( $grouped_statuses[ $category ] ) ) continue;
+                                        foreach ( $grouped_statuses[ $category ] as $status_key => $status_info ) :
+                                            $is_synced   = empty( $enabled_statuses ) || in_array( $status_key, $enabled_statuses, true );
+                                            $row_class   = 'activetrail-status-row';
+                                            $row_class  .= $is_synced ? ' sync-enabled' : ' sync-disabled';
+                                            $badge_label = isset( $badge_labels[ $category ] ) ? $badge_labels[ $category ] : esc_html( ucfirst( str_replace( '-', ' ', $category ) ) );
+                                            ?>
+                                            <tr class="<?php echo esc_attr( $row_class ); ?>">
+                                                <td class="col-sync">
+                                                    <label class="activetrail-toggle" title="<?php esc_attr_e( 'Toggle synchronization', 'activetrail-for-woocommerce' ); ?>">
+                                                        <input
+                                                            type="checkbox"
+                                                            name="<?php echo esc_attr( $field_key ); ?>[<?php echo esc_attr( $status_key ); ?>][sync]"
+                                                            value="1"
+                                                            <?php checked( $is_synced, true ); ?>
+                                                            class="activetrail-status-checkbox"
+                                                        >
+                                                        <span class="activetrail-toggle-slider"></span>
+                                                    </label>
+                                                    <input
+                                                        type="hidden"
+                                                        name="<?php echo esc_attr( $field_key ); ?>[<?php echo esc_attr( $status_key ); ?>][description]"
+                                                        value="<?php echo esc_attr( $status_info['description'] ); ?>"
                                                     >
-                                                    <strong><?php echo esc_html($status_info['label']); ?></strong>
-                                                    <?php if ($status_info['is_custom']): ?>
-                                                        <span class="custom-badge"><?php esc_html_e('Custom', 'activetrail-for-woocommerce'); ?></span>
+                                                </td>
+                                                <td class="col-status">
+                                                    <strong><?php echo esc_html( $status_info['label'] ); ?></strong>
+                                                    <?php if ( $status_info['is_custom'] ) : ?>
+                                                        <span class="activetrail-custom-badge"><?php esc_html_e( 'Custom', 'activetrail-for-woocommerce' ); ?></span>
                                                     <?php endif; ?>
-                                                </label>
-                                                <input 
-                                                    type="hidden" 
-                                                    name="<?php echo esc_attr($field_key); ?>[<?php echo esc_attr($status_key); ?>][description]"
-                                                    value="<?php echo esc_attr($status_info['description']); ?>"
-                                                >
-                                            </td>
-                                        </tr>
-                                        <?php
+                                                </td>
+                                                <td class="col-desc"><?php echo esc_html( $status_info['description'] ); ?></td>
+                                                <td class="col-orders"><?php echo esc_html( $status_info['order_count'] ); ?></td>
+                                                <td class="col-category">
+                                                    <span class="activetrail-category-badge category-<?php echo esc_attr( $category ); ?>">
+                                                        <?php echo esc_html( $badge_label ); ?>
+                                                    </span>
+                                                </td>
+                                            </tr>
+                                            <?php
+                                        endforeach;
                                     endforeach;
-                                endforeach;
-                                ?>
+                                endforeach; ?>
                             </tbody>
                         </table>
                         
                         <!-- Summary -->
                         <?php
-                        // Calculate summary statistics safely.
-                        $total_statuses = is_array($detailed_statuses) ? count($detailed_statuses) : 0;
-                        
+                        $total_statuses        = is_array( $detailed_statuses ) ? count( $detailed_statuses ) : 0;
                         $custom_statuses_count = 0;
-                        $total_orders_count = 0;
-                        if (is_array($detailed_statuses) && !empty($detailed_statuses)) {
-                            foreach ($detailed_statuses as $status_info) {
-                                if (isset($status_info['is_custom']) && $status_info['is_custom']) {
+                        $total_orders_count    = 0;
+                        if ( is_array( $detailed_statuses ) && ! empty( $detailed_statuses ) ) {
+                            foreach ( $detailed_statuses as $status_info ) {
+                                if ( isset( $status_info['is_custom'] ) && $status_info['is_custom'] ) {
                                     $custom_statuses_count++;
                                 }
-                                if (isset($status_info['order_count'])) {
+                                if ( isset( $status_info['order_count'] ) ) {
                                     $total_orders_count += (int) $status_info['order_count'];
                                 }
                             }
                         }
                         ?>
-                        <div class="activetrail-status-summary" style="background: #f9f9f9; padding: 15px; border-radius: 4px; margin-bottom: 15px;">
-                            <h4><?php esc_html_e('Summary', 'activetrail-for-woocommerce'); ?></h4>
+                        <div class="activetrail-status-summary">
                             <div class="summary-stats">
-                                <span class="stat">
-                                    <strong><?php echo esc_html($total_statuses); ?></strong> <?php esc_html_e('statuses synchronized', 'activetrail-for-woocommerce'); ?>
-                                </span>
-                                <span class="stat">
-                                    <strong><?php echo esc_html($custom_statuses_count); ?></strong> 
-                                    <?php esc_html_e('custom statuses detected', 'activetrail-for-woocommerce'); ?>
-                                </span>
-                                <span class="stat">
-                                    <strong><?php echo esc_html($total_orders_count); ?></strong> 
-                                    <?php esc_html_e('total orders', 'activetrail-for-woocommerce'); ?>
-                                </span>
+                                <span class="stat"><strong><?php echo esc_html( $total_statuses ); ?></strong> <?php esc_html_e( 'statuses synchronized', 'activetrail-for-woocommerce' ); ?></span>
+                                <span class="stat"><strong><?php echo esc_html( $custom_statuses_count ); ?></strong> <?php esc_html_e( 'custom statuses detected', 'activetrail-for-woocommerce' ); ?></span>
+                                <span class="stat"><strong><?php echo esc_html( $total_orders_count ); ?></strong> <?php esc_html_e( 'total orders', 'activetrail-for-woocommerce' ); ?></span>
                             </div>
                         </div>
                     </div>
                 </fieldset>
             </td>
         </tr>
-        
-        <?php
-        // CSS and JS moved to wp_add_inline_style/wp_add_inline_script in enqueue_admin_scripts()
-        ?>
         <?php
     }
 
@@ -3173,19 +3339,50 @@ class ActiveTrail_Admin_Page {
 
             // API key is valid, save it.
             update_option('activetrail_api_key', $api_key);
-            
-            // Update plugin settings with the new API key.
-            // Note: ActiveTrail_Settings::update() returns false if the value did not actually change,
-            // so we also treat "no change" (same key as before) as a successful save.
-            $result = ActiveTrail_Settings::update('api_key', $api_key);
+            ActiveTrail_Settings::update('api_key', $api_key);
 
-            if ($result || ActiveTrail_Settings::get('api_key') === $api_key) {
-                wp_send_json_success(array(
-                    'message' => esc_html__('API key saved successfully', 'activetrail-for-woocommerce'),
-                    'api_key' => substr($api_key, 0, 4) . '...' . substr($api_key, -4)
-                ));
+            // API test passed and key is saved — always report success.
+            // update_option() returns false on "no change" (same key already stored),
+            // which is not an error condition.
+            wp_send_json_success(array(
+                'message' => esc_html__('API key saved successfully', 'activetrail-for-woocommerce'),
+                'api_key' => substr($api_key, 0, 4) . '...' . substr($api_key, -4)
+            ));
+        } catch (Exception $e) {
+            wp_send_json_error(esc_html__('An error occurred: ', 'activetrail-for-woocommerce') . $e->getMessage());
+        }
+    }
+
+    /**
+     * AJAX handler to connect store
+     */
+    public function ajax_connect_store() {
+        try {
+            $nonce = isset($_POST['nonce']) ? sanitize_text_field(wp_unslash($_POST['nonce'])) : '';
+            if (empty($nonce) || !wp_verify_nonce($nonce, 'activetrail_admin_nonce')) {
+                wp_send_json_error(esc_html__('Security check failed', 'activetrail-for-woocommerce'));
+                return;
+            }
+
+            if (!current_user_can('manage_options')) {
+                wp_send_json_error(esc_html__('Insufficient permissions', 'activetrail-for-woocommerce'));
+                return;
+            }
+
+            $api_key = ActiveTrail_Settings::get('api_key');
+            if (empty($api_key)) {
+                wp_send_json_error(esc_html__('API key not configured', 'activetrail-for-woocommerce'));
+                return;
+            }
+
+            require_once ACTIVETRAIL_WC_PLUGIN_DIR . 'includes/api/class-activetrail-api-client.php';
+            $api_client = new ActiveTrail_API_Client($api_key);
+            $result = $api_client->connect_store();
+
+            if ($result['success']) {
+                wp_send_json_success(array('message' => $result['message']));
             } else {
-                wp_send_json_error(esc_html__('Failed to save API key', 'activetrail-for-woocommerce'));
+                wp_send_json_error($result['message']);
             }
         } catch (Exception $e) {
             wp_send_json_error(esc_html__('An error occurred: ', 'activetrail-for-woocommerce') . $e->getMessage());
@@ -3214,9 +3411,11 @@ class ActiveTrail_Admin_Page {
         }
 
         // Save the group ID.
-        $result = ActiveTrail_Settings::update('group_id', $group_id);
+        // update_option returns false if value is unchanged — treat as success if the value is already set correctly.
+        ActiveTrail_Settings::update('group_id', $group_id);
+        $saved = ActiveTrail_Settings::get('group_id');
 
-        if ($result) {
+        if ($saved === $group_id) {
             wp_send_json_success(array(
                 'message' => 'Group saved successfully',
                 'group_id' => $group_id
@@ -3374,10 +3573,15 @@ class ActiveTrail_Admin_Page {
             wp_send_json_error('API key is required');
         }
 
-        // Get groups from API.
+        $page = isset($_POST['page']) ? absint($_POST['page']) : 1;
+        if ($page < 1) {
+            $page = 1;
+        }
+
+        // Get groups from API with pagination.
         require_once ACTIVETRAIL_WC_PLUGIN_DIR . 'includes/api/class-activetrail-api-client.php';
         $api_client = new ActiveTrail_API_Client($api_key);
-        $result = $api_client->get_groups();
+        $result = $api_client->get_groups(array('Page' => $page, 'Limit' => 20));
 
         if ($result['success']) {
             // Format groups for select dropdown.
@@ -3385,16 +3589,20 @@ class ActiveTrail_Admin_Page {
             foreach ($result['data'] as $group) {
                 $id = isset($group['Id']) ? $group['Id'] : (isset($group['id']) ? $group['id'] : '');
                 $name = isset($group['Name']) ? $group['Name'] : (isset($group['name']) ? $group['name'] : '');
-                
+
                 if (!empty($id) && !empty($name)) {
                     $formatted_groups[] = array(
-                        'id' => $id,
-                        'name' => $name
+                        'id'   => $id,
+                        'name' => $name,
                     );
                 }
             }
 
-            wp_send_json_success($formatted_groups);
+            wp_send_json_success(array(
+                'groups'   => $formatted_groups,
+                'has_more' => count($formatted_groups) >= 20,
+                'page'     => $page,
+            ));
         } else {
             wp_send_json_error($result['message']);
         }

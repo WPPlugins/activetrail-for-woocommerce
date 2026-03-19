@@ -145,11 +145,8 @@ class ActiveTrail_Settings {
 
 		$update_result = update_option( self::OPTION_NAME, $settings );
 
-		// If this is a new API key, trigger the store connection.
+		// Fire action hook for API key change.
 		if ( $update_result && $is_new_api_key ) {
-			self::trigger_store_connection( $value );
-
-			// Fire action hook for API key change.
 			do_action( 'activetrail_api_key_changed', $value );
 		}
 

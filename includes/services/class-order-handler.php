@@ -211,256 +211,8 @@ class ActiveTrail_Order_Handler
             $this->log('Applied stored externalId for status update on order ' . $order_id . ': ' . $override_external_id, 'debug');
         }
 
-        // Check if consent changed - if yes, update the contact status in ActiveTrail.
-        $consent = $order->get_meta('_activetrail_consent', true);
-        $this->log('Consent meta value: ' . ($consent ? $consent : 'EMPTY'), 'debug');
-
-        if ( 'yes' === $consent ) {
-            $this->log('========== STARTING CONTACT SUBSCRIPTION UPDATE ==========', 'info');
-            $this->log('Order ' . $order_id . ' has consent=yes, proceeding with contact subscription update', 'info');
-
-            // Get or generate external ID for the contact.
-            $external_id = '';
-            $customer_id = $order->get_customer_id();
-            $billing_email = $order->get_billing_email();
-
-            $this->log('Customer ID: ' . ($customer_id ? $customer_id : 'GUEST (0)'), 'debug');
-            $this->log('Billing Email: ' . $billing_email, 'debug');
-
-            // CRITICAL: Always check if there's an existing contact first!
-            // Check all contacts (both guest and registered) to find the correct one.
-            $this->log('STEP 1: Checking for existing contact...', 'debug');
-            $existing_contact_external_id = null;
-
-            if (!empty($billing_email) && !empty($this->api_client)) {
-                try {
-                    $existing_check = $this->api_client->get_customer_by_email($billing_email);
-                    if (!is_wp_error($existing_check) && !empty($existing_check['exists'])) {
-                        // Handle both single contact and array of contacts.
-                        $existing_data = $existing_check['data'];
-                        $contacts_to_check = is_array($existing_data) && isset($existing_data[0])
-                            ? $existing_data
-                            : array($existing_data);
-
-                        // Priority: If user is logged in and email matches, prefer registered contact (WC-CONTACT-{user_id})
-                        // Otherwise, prefer any existing contact (guest or registered)
-                        $preferred_registered_contact = null;
-                        $preferred_guest_contact = null;
-                        $any_existing_contact = null;
-
-                        foreach ($contacts_to_check as $contact_data) {
-                            $contact_external_id = isset($contact_data['externalId'])
-                                ? $contact_data['externalId']
-                                : null;
-
-                            if (empty($contact_external_id)) {
-                                continue;
-                            }
-
-                            // Store first contact found as fallback
-                            if (empty($any_existing_contact)) {
-                                $any_existing_contact = $contact_external_id;
-                            }
-
-                            // Check if this is a registered contact for the logged-in user
-                            if ($customer_id && strpos($contact_external_id, 'WC-CONTACT-' . $customer_id) === 0) {
-                                $preferred_registered_contact = $contact_external_id;
-                                $this->log('✓ Found registered contact for customer ID ' . $customer_id . ': ' . $contact_external_id, 'info');
-                                break; // Found the best match, stop searching
-                            }
-
-                            // Check if this is a guest contact
-                            if (strpos($contact_external_id, 'WC-CONTACT-GUEST-') === 0) {
-                                if (empty($preferred_guest_contact)) {
-                                    $preferred_guest_contact = $contact_external_id;
-                                }
-                            }
-                        }
-
-                        // Determine which contact to use
-                        if (!empty($preferred_registered_contact)) {
-                            $existing_contact_external_id = $preferred_registered_contact;
-                            $this->log('✓ Using registered contact: ' . $existing_contact_external_id, 'info');
-                        } elseif (!empty($preferred_guest_contact)) {
-                            $existing_contact_external_id = $preferred_guest_contact;
-                            $this->log('✓ Using guest contact: ' . $existing_contact_external_id, 'info');
-                        } elseif (!empty($any_existing_contact)) {
-                            // Use any existing contact as fallback
-                            $existing_contact_external_id = $any_existing_contact;
-                            $this->log('✓ Using existing contact (fallback): ' . $existing_contact_external_id, 'info');
-                        }
-
-                        // Update order meta to use the correct contact.
-                        if (!empty($existing_contact_external_id)) {
-                            $order->update_meta_data('_activetrail_external_id', $existing_contact_external_id);
-                            $order->save();
-                            $this->log('✓ Updated order meta with correct external_id: ' . $existing_contact_external_id, 'info');
-                        }
-                    }
-                } catch (Exception $check_e) {
-                    $this->log('Could not check for existing contact: ' . $check_e->getMessage(), 'debug');
-                }
-            }
-
-            // STEP 2: Use existing contact if found, otherwise use stored external ID.
-            if (!empty($existing_contact_external_id)) {
-                $external_id = $existing_contact_external_id;
-                $this->log('✓ Using existing contact from API: ' . $external_id, 'info');
-            } else {
-                // Use stored external ID from order meta.
-                $this->log('STEP 2: Getting external_id from order meta...', 'debug');
-                $stored_external_id = $order->get_meta('_activetrail_external_id', true);
-                $this->log('Order meta _activetrail_external_id: ' . ($stored_external_id ? $stored_external_id : 'NOT FOUND'), 'debug');
-
-                if (!empty($stored_external_id)) {
-                    $external_id = $stored_external_id;
-                    $this->log('✓ Using external_id from order meta: ' . $external_id, 'info');
-                } else {
-                    $this->log('✗ WARNING: No external_id stored in order meta, will attempt fallback', 'warning');
-                }
-            }
-
-            // STEP 3: Fallback only if no external ID found yet.
-            $this->log('STEP 3: Checking if fallback needed...', 'debug');
-            if (empty($external_id)) {
-                if ($customer_id && function_exists('activetrail_external_id_for_contact')) {
-                    $this->log('Calling activetrail_external_id_for_contact(' . $customer_id . ', ' . $billing_email . ')...', 'debug');
-                    $external_id = activetrail_external_id_for_contact($customer_id, $billing_email);
-                    $this->log('✓ Generated external_id from customer ID: ' . $external_id, 'info');
-                } else {
-                    $this->log('Calling generate_guest_external_id()...', 'debug');
-                    $external_id = $this->generate_guest_external_id($order);
-                    $this->log('✓ Generated guest external_id: ' . $external_id, 'info');
-                }
-            } else {
-                $this->log('✓ Already have external_id, skipping fallback', 'debug');
-            }
-
-            $this->log('FINAL EXTERNAL ID: ' . ($external_id ? $external_id : 'STILL EMPTY!!!'), 'info');
-
-            if (empty($external_id)) {
-                $this->log('✗✗✗ CRITICAL ERROR: Cannot update contact - no external ID available for order ' . $order_id, 'error');
-                $this->log('All attempts to get/generate external_id failed!', 'error');
-            } else {
-                $this->log('========== PREPARING CONTACT UPDATE DATA ==========', 'debug');
-
-                // Prepare contact data for update - include all fields to ensure proper update.
-                $customer_data = array(
-                    'externalId' => $external_id,  // CRITICAL: Must include this!
-                    'externalName' => 'WooCommerce',
-                    'email' => $billing_email,
-                    'first_name' => $order->get_billing_first_name(),
-                    'last_name' => $order->get_billing_last_name(),
-                    'sms' => $order->get_billing_phone(),
-                    'city' => $order->get_billing_city(),
-                    'street' => trim($order->get_billing_address_1() . ' ' . $order->get_billing_address_2()),
-                    'zip_code' => $order->get_billing_postcode(),
-                    'subscriptionStatus' => true
-                );
-
-                $this->log('Customer data prepared:', 'debug');
-                $this->log('  - email: ' . $customer_data['email'], 'debug');
-                $this->log('  - first_name: ' . $customer_data['first_name'], 'debug');
-                $this->log('  - last_name: ' . $customer_data['last_name'], 'debug');
-                $this->log('  - sms: ' . $customer_data['sms'], 'debug');
-                $this->log('  - city: ' . $customer_data['city'], 'debug');
-                $this->log('  - subscriptionStatus: true', 'debug');
-                $this->log('  - externalName: WooCommerce', 'debug');
-
-                $this->log('========== CALLING API CLIENT UPDATE_CUSTOMER ==========', 'info');
-                $this->log('Calling update_customer with external_id: ' . $external_id, 'info');
-
-                // Use update_customer with PUT /external/contact/{externalId}?externalName={externalName}.
-                $contact_result = $this->api_client->update_customer($external_id, $customer_data);
-
-                $this->log('========== API CLIENT RESPONSE RECEIVED ==========', 'debug');
-                $this->log('Response success: ' . (!empty($contact_result['success']) ? 'TRUE' : 'FALSE'), 'debug');
-                $this->log('Full response: ' . wp_json_encode($contact_result), 'debug');
-
-                if (!empty($contact_result['success'])) {
-                    $this->log('✓✓✓ SUCCESS: Contact subscription status updated successfully for order ' . $order_id, 'info');
-                } else {
-                    $error_msg = isset($contact_result['message']) ? $contact_result['message'] : 'Unknown error';
-                    $response_code = isset($contact_result['data']['Message']) ? json_decode($contact_result['data']['Message'], true) : null;
-                    $is_404 = false;
-                    
-                    if ($response_code && isset($response_code['status']) && $response_code['status'] === '404') {
-                        $is_404 = true;
-                        $this->log('✗✗✗ FAILED: Contact not found (404) - external_id may be incorrect, attempting to find correct contact...', 'error');
-                    } else {
-                        $this->log('✗✗✗ FAILED: Contact subscription status update failed for order ' . $order_id, 'error');
-                        $this->log('Error message: ' . $error_msg, 'error');
-                    }
-                    
-                    if (isset($contact_result['data'])) {
-                        $this->log('Error data: ' . wp_json_encode($contact_result['data']), 'error');
-                    }
-
-                    // If 404 error, try to find the correct contact and retry
-                    if ($is_404 && !empty($billing_email) && !empty($this->api_client)) {
-                        $this->log('Attempting to find correct contact for email: ' . $billing_email, 'info');
-                        try {
-                            $retry_check = $this->api_client->get_customer_by_email($billing_email);
-                            if (!is_wp_error($retry_check) && !empty($retry_check['exists'])) {
-                                $retry_data = $retry_check['data'];
-                                $retry_contacts = is_array($retry_data) && isset($retry_data[0])
-                                    ? $retry_data
-                                    : array($retry_data);
-
-                                // Find any existing contact (prefer registered, then guest, then any)
-                                $correct_external_id = null;
-                                foreach ($retry_contacts as $retry_contact) {
-                                    $retry_external_id = isset($retry_contact['externalId']) ? $retry_contact['externalId'] : null;
-                                    if (empty($retry_external_id)) {
-                                        continue;
-                                    }
-
-                                    // Prefer registered contact if customer_id matches
-                                    if ($customer_id && strpos($retry_external_id, 'WC-CONTACT-' . $customer_id) === 0) {
-                                        $correct_external_id = $retry_external_id;
-                                        break;
-                                    }
-
-                                    // Otherwise use first contact found
-                                    if (empty($correct_external_id)) {
-                                        $correct_external_id = $retry_external_id;
-                                    }
-                                }
-
-                                if (!empty($correct_external_id) && $correct_external_id !== $external_id) {
-                                    $this->log('✓ Found correct contact: ' . $correct_external_id . ' (was trying: ' . $external_id . ')', 'info');
-                                    $external_id = $correct_external_id;
-                                    
-                                    // Update order meta with correct external_id
-                                    $order->update_meta_data('_activetrail_external_id', $correct_external_id);
-                                    $order->save();
-                                    
-                                    // Retry the update with correct external_id
-                                    $customer_data['externalId'] = $correct_external_id;
-                                    $this->log('Retrying contact update with correct external_id: ' . $correct_external_id, 'info');
-                                    $retry_result = $this->api_client->update_customer($correct_external_id, $customer_data);
-                                    
-                                    if (!empty($retry_result['success'])) {
-                                        $this->log('✓✓✓ SUCCESS: Contact subscription status updated successfully after retry for order ' . $order_id, 'info');
-                                    } else {
-                                        $retry_error = isset($retry_result['message']) ? $retry_result['message'] : 'Unknown error';
-                                        $this->log('✗✗✗ FAILED: Contact update still failed after retry: ' . $retry_error, 'error');
-                                    }
-                                } else {
-                                    $this->log('✗ Could not find correct contact or contact already correct', 'warning');
-                                }
-                            }
-                        } catch (Exception $retry_e) {
-                            $this->log('Could not retry contact update: ' . $retry_e->getMessage(), 'error');
-                        }
-                    }
-                }
-            }
-
-            $this->log('========== END CONTACT SUBSCRIPTION UPDATE ==========', 'debug');
-        } else {
-            $this->log('Consent not given (consent=' . $consent . '), skipping contact subscription update', 'debug');
-        }
+        // Update contact subscription in ActiveTrail when consent is given (independent of order status sync).
+        $this->update_contact_subscription_in_activetrail($order);
 
         // Log the update operation.
         $this->log('Order Status Update', [
@@ -487,6 +239,200 @@ class ActiveTrail_Order_Handler
             $this->log('Failed to update order ' . $order_id . ' status in ActiveTrail: ' . $error_message, 'error');
             return false;
         }
+    }
+
+    /**
+     * Update contact subscription status in ActiveTrail when the order has consent.
+     * Used both on order status change and on checkout completed, so that a customer
+     * who was previously Unsubscribed gets updated to Subscribed when they give consent on a later order.
+     *
+     * @param WC_Order $order Order object.
+     */
+    private function update_contact_subscription_in_activetrail($order)
+    {
+        if (!$order || !is_object($order)) {
+            return;
+        }
+
+        if (!$this->order_has_consent($order)) {
+            $this->log('Consent not given (order_has_consent=false), skipping contact subscription update', 'debug');
+            return;
+        }
+
+        $order_id = $order->get_id();
+        $this->log('========== STARTING CONTACT SUBSCRIPTION UPDATE ==========', 'info');
+        $this->log('Order ' . $order_id . ' has consent=yes, proceeding with contact subscription update', 'info');
+
+        $external_id = '';
+        $customer_id = $order->get_customer_id();
+        $billing_email = $order->get_billing_email();
+
+        $this->log('Customer ID: ' . ($customer_id ? $customer_id : 'GUEST (0)'), 'debug');
+        $this->log('Billing Email: ' . $billing_email, 'debug');
+
+        $this->log('STEP 1: Checking for existing contact...', 'debug');
+        $existing_contact_external_id = null;
+
+        if (!empty($billing_email) && !empty($this->api_client)) {
+            try {
+                $existing_check = $this->api_client->get_customer_by_email($billing_email);
+                if (!is_wp_error($existing_check) && !empty($existing_check['exists'])) {
+                    $existing_data = $existing_check['data'];
+                    $contacts_to_check = is_array($existing_data) && isset($existing_data[0])
+                        ? $existing_data
+                        : array($existing_data);
+
+                    $preferred_registered_contact = null;
+                    $preferred_guest_contact = null;
+                    $any_existing_contact = null;
+
+                    foreach ($contacts_to_check as $contact_data) {
+                        $contact_external_id = isset($contact_data['externalId']) ? $contact_data['externalId'] : null;
+                        if (empty($contact_external_id)) {
+                            continue;
+                        }
+                        if (empty($any_existing_contact)) {
+                            $any_existing_contact = $contact_external_id;
+                        }
+                        if ($customer_id && strpos($contact_external_id, 'WC-CONTACT-' . $customer_id) === 0) {
+                            $preferred_registered_contact = $contact_external_id;
+                            $this->log('✓ Found registered contact for customer ID ' . $customer_id . ': ' . $contact_external_id, 'info');
+                            break;
+                        }
+                        if (strpos($contact_external_id, 'WC-CONTACT-GUEST-') === 0 && empty($preferred_guest_contact)) {
+                            $preferred_guest_contact = $contact_external_id;
+                        }
+                    }
+
+                    if (!empty($preferred_registered_contact)) {
+                        $existing_contact_external_id = $preferred_registered_contact;
+                        $this->log('✓ Using registered contact: ' . $existing_contact_external_id, 'info');
+                    } elseif (!empty($preferred_guest_contact)) {
+                        $existing_contact_external_id = $preferred_guest_contact;
+                        $this->log('✓ Using guest contact: ' . $existing_contact_external_id, 'info');
+                    } elseif (!empty($any_existing_contact)) {
+                        $existing_contact_external_id = $any_existing_contact;
+                        $this->log('✓ Using existing contact (fallback): ' . $existing_contact_external_id, 'info');
+                    }
+
+                    if (!empty($existing_contact_external_id)) {
+                        $order->update_meta_data('_activetrail_external_id', $existing_contact_external_id);
+                        $order->save();
+                        $this->log('✓ Updated order meta with correct external_id: ' . $existing_contact_external_id, 'info');
+                    }
+                }
+            } catch (Exception $check_e) {
+                $this->log('Could not check for existing contact: ' . $check_e->getMessage(), 'debug');
+            }
+        }
+
+        if (!empty($existing_contact_external_id)) {
+            $external_id = $existing_contact_external_id;
+            $this->log('✓ Using existing contact from API: ' . $external_id, 'info');
+        } else {
+            $this->log('STEP 2: Getting external_id from order meta...', 'debug');
+            $stored_external_id = $order->get_meta('_activetrail_external_id', true);
+            if (!empty($stored_external_id)) {
+                $external_id = $stored_external_id;
+                $this->log('✓ Using external_id from order meta: ' . $external_id, 'info');
+            } else {
+                $this->log('✗ WARNING: No external_id stored in order meta, will attempt fallback', 'warning');
+            }
+        }
+
+        $this->log('STEP 3: Checking if fallback needed...', 'debug');
+        if (empty($external_id)) {
+            if ($customer_id && function_exists('activetrail_external_id_for_contact')) {
+                $external_id = activetrail_external_id_for_contact($customer_id, $billing_email);
+                $this->log('✓ Generated external_id from customer ID: ' . $external_id, 'info');
+            } else {
+                $external_id = $this->generate_guest_external_id($order);
+                $this->log('✓ Generated guest external_id: ' . $external_id, 'info');
+            }
+        }
+
+        $this->log('FINAL EXTERNAL ID: ' . ($external_id ? $external_id : 'STILL EMPTY!!!'), 'info');
+
+        if (empty($external_id)) {
+            $this->log('✗✗✗ CRITICAL ERROR: Cannot update contact - no external ID available for order ' . $order_id, 'error');
+            $this->log('========== END CONTACT SUBSCRIPTION UPDATE ==========', 'debug');
+            return;
+        }
+
+        $this->log('========== PREPARING CONTACT UPDATE DATA ==========', 'debug');
+        $customer_data = array(
+            'externalId' => $external_id,
+            'externalName' => 'WooCommerce',
+            'email' => $billing_email,
+            'first_name' => $order->get_billing_first_name(),
+            'last_name' => $order->get_billing_last_name(),
+            'sms' => $order->get_billing_phone(),
+            'city' => $order->get_billing_city(),
+            'street' => trim($order->get_billing_address_1() . ' ' . $order->get_billing_address_2()),
+            'zip_code' => $order->get_billing_postcode(),
+            'subscriptionStatus' => true
+        );
+
+        $this->log('========== CALLING API CLIENT UPDATE_CUSTOMER ==========', 'info');
+        $contact_result = $this->api_client->update_customer($external_id, $customer_data);
+
+        $this->log('Response success: ' . (!empty($contact_result['success']) ? 'TRUE' : 'FALSE'), 'debug');
+
+        if (!empty($contact_result['success'])) {
+            $this->log('✓✓✓ SUCCESS: Contact subscription status updated successfully for order ' . $order_id, 'info');
+            $this->log('========== END CONTACT SUBSCRIPTION UPDATE ==========', 'debug');
+            return;
+        }
+
+        $error_msg = isset($contact_result['message']) ? $contact_result['message'] : 'Unknown error';
+        $response_code = isset($contact_result['data']['Message']) ? json_decode($contact_result['data']['Message'], true) : null;
+        $is_404 = !empty($response_code['status']) && $response_code['status'] === '404';
+
+        if ($is_404) {
+            $this->log('✗✗✗ FAILED: Contact not found (404) - attempting to find correct contact...', 'error');
+        } else {
+            $this->log('✗✗✗ FAILED: Contact subscription status update failed for order ' . $order_id . ': ' . $error_msg, 'error');
+        }
+
+        if ($is_404 && !empty($billing_email) && !empty($this->api_client)) {
+            try {
+                $retry_check = $this->api_client->get_customer_by_email($billing_email);
+                if (!is_wp_error($retry_check) && !empty($retry_check['exists'])) {
+                    $retry_data = $retry_check['data'];
+                    $retry_contacts = is_array($retry_data) && isset($retry_data[0]) ? $retry_data : array($retry_data);
+                    $correct_external_id = null;
+                    foreach ($retry_contacts as $retry_contact) {
+                        $retry_external_id = isset($retry_contact['externalId']) ? $retry_contact['externalId'] : null;
+                        if (empty($retry_external_id)) {
+                            continue;
+                        }
+                        if ($customer_id && strpos($retry_external_id, 'WC-CONTACT-' . $customer_id) === 0) {
+                            $correct_external_id = $retry_external_id;
+                            break;
+                        }
+                        if (empty($correct_external_id)) {
+                            $correct_external_id = $retry_external_id;
+                        }
+                    }
+                    if (!empty($correct_external_id) && $correct_external_id !== $external_id) {
+                        $this->log('✓ Found correct contact: ' . $correct_external_id . ', retrying update...', 'info');
+                        $order->update_meta_data('_activetrail_external_id', $correct_external_id);
+                        $order->save();
+                        $customer_data['externalId'] = $correct_external_id;
+                        $retry_result = $this->api_client->update_customer($correct_external_id, $customer_data);
+                        if (!empty($retry_result['success'])) {
+                            $this->log('✓✓✓ SUCCESS: Contact subscription status updated successfully after retry for order ' . $order_id, 'info');
+                        } else {
+                            $this->log('✗✗✗ FAILED: Contact update still failed after retry', 'error');
+                        }
+                    }
+                }
+            } catch (Exception $retry_e) {
+                $this->log('Could not retry contact update: ' . $retry_e->getMessage(), 'error');
+            }
+        }
+
+        $this->log('========== END CONTACT SUBSCRIPTION UPDATE ==========', 'debug');
     }
 
     /**
@@ -589,16 +535,22 @@ class ActiveTrail_Order_Handler
                     update_user_meta($customer_id, 'activetrail_optin', 'yes');
                     update_user_meta($customer_id, 'activetrail_subscribe', '1');
 
-                    $this->log('Consent saved to user meta during checkout', array(
+                    $this->log('Consent saved to user meta during checkout', 'debug', array(
                         'user_id' => $customer_id,
                         'order_id' => $order_id
-                    ), 'debug');
+                    ));
                 } else {
                     update_user_meta($customer_id, '_activetrail_consent', 'no');
                     // Add standard meta keys for compatibility with other plugins.
                     update_user_meta($customer_id, 'activetrail_optin', 'no');
                     update_user_meta($customer_id, 'activetrail_subscribe', '0');
                 }
+            }
+
+            // When consent was given, update the contact's subscription status in ActiveTrail immediately.
+            // This ensures a customer who was previously Unsubscribed becomes Subscribed on a later order with consent.
+            if ($has_consent) {
+                $this->update_contact_subscription_in_activetrail($order);
             }
         }
 
@@ -800,6 +752,29 @@ class ActiveTrail_Order_Handler
     }
 
     /**
+     * Whether the order/customer has consent for marketing (checkout consent OR registration consent).
+     *
+     * @param WC_Order $order Order object.
+     * @return bool
+     */
+    private function order_has_consent($order)
+    {
+        $consent = $order->get_meta('_activetrail_consent', true);
+        if ($consent === 'yes') {
+            return true;
+        }
+        $customer_id = $order->get_customer_id();
+        if ($customer_id > 0) {
+            $reg_consent    = get_user_meta($customer_id, '_activetrail_registration_consent', true);
+            $checkout_meta  = get_user_meta($customer_id, '_activetrail_consent', true);
+            if ($reg_consent === 'yes' || $checkout_meta === 'yes') {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Sync order to ActiveTrail
      *
      * @param WC_Order $order Order object.
@@ -859,12 +834,11 @@ class ActiveTrail_Order_Handler
             // Log order details for debugging.
             $this->log('Order ' . $order_id . ' total: ' . $order_total . ', subtotal: ' . $order->get_subtotal() . ', discount: ' . $order->get_discount_total(), 'debug');
 
-            // Check consent status to set subscriberStatus - always set it explicitly.
-            $consent = $order->get_meta('_activetrail_consent', true);
-            $subscriber_status = ($consent === 'yes') ? true : false;
+            // Check consent status to set subscriberStatus (checkout OR registration consent).
+            $subscriber_status = $this->order_has_consent($order);
 
             // Log consent status for debugging.
-            $this->log('Order ' . $order_id . ' consent status: ' . $consent . ', subscriberStatus: ' . ($subscriber_status ? 'true' : 'false'), 'debug');
+            $this->log('Order ' . $order_id . ' consent (order_has_consent): ' . ($subscriber_status ? 'true' : 'false'), 'debug');
 
             // Use the API client's transform method instead of prepare_order_data.
             $order_data = $this->api_client->transform_wc_order_to_activetrail($order);
@@ -1000,24 +974,13 @@ class ActiveTrail_Order_Handler
         // Prepare customer data.
         $customer_data = $this->prepare_customer_data($order);
 
-        // Check consent status to set subscriberStatus - always set it explicitly.
-        $consent = $order->get_meta('_activetrail_consent', true);
-
-        // If user is logged in, also check user meta for consent.
-        if ($customer_id) {
-            $user_consent = get_user_meta($customer_id, '_activetrail_consent', true);
-            if ( 'yes' === $user_consent ) {
-                $consent = 'yes';
-            }
-        }
-
-        $subscriber_status = ($consent === 'yes') ? true : false;
+        // Check consent status to set subscriberStatus (checkout OR registration consent).
+        $subscriber_status = $this->order_has_consent($order);
 
         // Log consent status for debugging.
-        $this->log('Customer ' . $order->get_billing_email() . ' consent status: ' . $consent . ', subscriberStatus: ' . ($subscriber_status ? 'true' : 'false'), 'debug');
+        $this->log('Customer ' . $order->get_billing_email() . ' consent (order_has_consent): ' . ($subscriber_status ? 'true' : 'false'), 'debug');
 
         // Always set subscriptionStatus explicitly based on consent.
-        // This ensures it's always present in the payload with the correct value.
         $customer_data['subscriptionStatus'] = $subscriber_status;
 
         // Ensure group ID is always set in the payload to fix mandatory field error.
@@ -1137,9 +1100,8 @@ class ActiveTrail_Order_Handler
         // Get settings from ActiveTrail_Settings class.
         $settings = ActiveTrail_Settings::get_all();
 
-        // Check consent status to set subscriptionStatus.
-        $consent = $order->get_meta('_activetrail_consent', true);
-        $subscriber_status = ($consent === 'yes') ? true : false;
+        // Check consent status to set subscriptionStatus (checkout OR registration consent).
+        $subscriber_status = $this->order_has_consent($order);
 
         $data = array(
             'email' => $order->get_billing_email(),
@@ -1285,10 +1247,9 @@ class ActiveTrail_Order_Handler
             
             $settings = ActiveTrail_Settings::get_all();
 
-            // Check consent if required.
+            // Check consent if required (checkout OR registration consent).
             if ($settings['enable_checkout_consent'] ?? false) {
-                $consent = $order->get_meta('_activetrail_consent', true);
-                if ( 'yes' !== $consent ) {
+                if ( ! $this->order_has_consent($order) ) {
                     $results[] = array(
                         'order_id' => $order_id,
                         'success' => false,
@@ -1436,8 +1397,7 @@ class ActiveTrail_Order_Handler
 
         // CRITICAL FIX: Build customer data manually WITHOUT using prepare_customer_data.
         // to avoid recalculating the external ID from customer_id.
-        $consent = $order->get_meta('_activetrail_consent', true);
-        $subscriber_status = ($consent === 'yes') ? true : false;
+        $subscriber_status = $this->order_has_consent($order);
 
         $customer_data = array(
             'email' => $order->get_billing_email(),
@@ -1542,13 +1502,14 @@ class ActiveTrail_Order_Handler
      *
      * @param string $message Log message.
      * @param string $level Log level.
+     * @param array  $data Optional data to log.
      */
-    private function log($message, $level = 'info')
+    private function log($message, $level = 'info', $data = array())
     {
         // Use enhanced logger if available.
         if (class_exists('ActiveTrail_Logger')) {
             $logger = ActiveTrail_Logger::get_instance();
-            $logger->log($message, $level, 'ORDER');
+            $logger->log($message, $level, 'ORDER', $data);
         } else {
             // Fallback - no logging if logger unavailable.
         }

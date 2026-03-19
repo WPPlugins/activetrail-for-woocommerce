@@ -115,7 +115,7 @@
 
 .activetrail-consent-row label {
 	display: flex;
-	align-items: flex-start;
+	align-items: center;
 	font-size: 14px;
 	line-height: 1.5;
 	cursor: pointer;
@@ -123,16 +123,17 @@
 }
 
 .activetrail-consent-row input[type="checkbox"] {
-	margin: 4px 0 0 0;
-	margin-inline-end: 12px;
-	width: 18px;
-	height: 18px;
 	flex-shrink: 0;
 	cursor: pointer;
+	/* Space between checkbox and text */
+	margin-top: 0 !important;
+	margin-bottom: 0 !important;
+	margin-inline-start: 0 !important;
+	margin-inline-end: 10px !important;
 }
 
 .activetrail-consent-row input[type="checkbox"]:checked {
-	accent-color: #0073aa;
+	accent-color: #1a73e8;
 }
 
 /* Privacy Notice */
@@ -476,14 +477,34 @@
 	box-shadow: 0 0 0 2px rgba(0, 115, 170, 0.3);
 }
 
-/* RTL: consent row and checkbox alignment */
-[dir="rtl"] .activetrail-consent-row,
-[dir="rtl"] .activetrail-consent-row label {
-	text-align: right;
-	direction: rtl;
+/* Checkout consent checkbox — match registration consent appearance exactly */
+#activetrail_consent_field label {
+	display: flex !important;
+	align-items: center !important;
+	cursor: pointer !important;
+	font-size: 14px !important;
+	line-height: 1.5 !important;
+	margin: 0 !important;
+	padding: 5px 0 !important;
 }
 
-[dir="rtl"] .activetrail-consent-row input[type="checkbox"],
+#activetrail_consent_field input[type="checkbox"] {
+	appearance: auto !important;
+	-webkit-appearance: checkbox !important;
+	width: 16px !important;
+	height: 16px !important;
+	margin: 0 !important;
+	margin-inline-end: 8px !important;
+	flex-shrink: 0 !important;
+	cursor: pointer !important;
+	accent-color: #0073aa !important;
+	background-color: unset !important;
+	border: revert !important;
+	box-shadow: none !important;
+	padding: 0 !important;
+}
+
+/* RTL: registration consent checkbox alignment */
 [dir="rtl"] .woocommerce-form-row--wide .woocommerce-form__input-checkbox,
 [dir="rtl"] .woocommerce-form-row:not(.woocommerce-form-row--wide) .woocommerce-form__input-checkbox {
 	margin-inline-end: 0;

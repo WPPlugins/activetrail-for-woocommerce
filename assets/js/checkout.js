@@ -88,15 +88,47 @@
 		},
 
 		/**
+		 * Replace native checkbox rendering with a custom visual span.
+		 * The native <input> is hidden (opacity:0) but stays in the DOM for
+		 * form submission and accessibility. The visual <span class="at-visual-cb">
+		 * is fully CSS-controlled so no theme or plugin can override it.
+		 */
+		fixCheckboxAppearance: function ( el ) {
+			if ( ! el ) { return; }
+
+			// Find existing visual span (already inserted before the input)
+			var visual = el.previousElementSibling;
+			if ( ! visual || ! visual.classList.contains( 'at-visual-cb' ) ) {
+				// First run: create the visual span and hide the native input
+				visual = document.createElement( 'span' );
+				visual.className = 'at-visual-cb';
+				visual.setAttribute( 'aria-hidden', 'true' );
+				el.parentNode.insertBefore( visual, el );
+
+				// Hide native input visually; keep it in DOM for a11y + form submit
+				el.style.setProperty( 'position', 'absolute', 'important' );
+				el.style.setProperty( 'opacity',  '0',        'important' );
+				el.style.setProperty( 'width',    '1px',      'important' );
+				el.style.setProperty( 'height',   '1px',      'important' );
+				el.style.setProperty( 'margin',   '0',        'important' );
+				el.style.setProperty( 'padding',  '0',        'important' );
+
+				// Show focus ring on visual span when keyboard-navigated
+				el.addEventListener( 'focus', function () { visual.classList.add( 'at-focused' ); } );
+				el.addEventListener( 'blur',  function () { visual.classList.remove( 'at-focused' ); } );
+			}
+
+			// Sync visual checked state
+			visual.classList.toggle( 'at-checked', !! el.checked );
+		},
+
+		/**
 		 * Enhance consent field
 		 */
 		enhanceConsentField: function () {
 			var $consentField = this.getConsentCheckbox();
 
 			if ( $consentField.length ) {
-				// Add custom styling
-				$consentField.closest( '.form-row' ).addClass( 'activetrail-consent-row' );
-
 				// Track initial state
 				this.trackConsentState( $consentField.is( ':checked' ) );
 			}

@@ -213,6 +213,45 @@
 	background: linear-gradient(135deg, #ef4b66 0%, #ef4b66 100%);
 }
 
+/* Status messages inline inside flex rows — no layout shift */
+#activetrail-api-key-status .notice,
+#activetrail-connect-store-status .notice,
+#activetrail-group-status .notice,
+#activetrail-groups-status .notice {
+	display: inline-flex;
+	align-items: center;
+	margin: 0;
+	padding: 4px 10px;
+	white-space: nowrap;
+}
+#activetrail-api-key-status .notice p,
+#activetrail-connect-store-status .notice p,
+#activetrail-group-status .notice p,
+#activetrail-groups-status .notice p {
+	margin: 0;
+	padding: 0;
+}
+
+/* Group ID section locked state — until API key is saved */
+#activetrail-group-section-wrapper.at-group-locked {
+	opacity: 0.45;
+	pointer-events: none;
+	user-select: none;
+}
+
+.woocommerce_page_wc-settings #activetrail-connect-store-btn.at-connect-ready {
+	background: #21C49B !important;
+	border-color: #1aab87 !important;
+	color: #fff !important;
+	box-shadow: 0 4px 16px rgba(33, 196, 155, 0.3);
+}
+
+.woocommerce_page_wc-settings #activetrail-connect-store-btn.at-connect-ready:hover {
+	background: #1aab87 !important;
+	border-color: #158f73 !important;
+	box-shadow: 0 8px 32px rgba(33, 196, 155, 0.4);
+}
+
 .woocommerce_page_wc-settings .button-secondary {
 	background: white;
 	border: 2px solid #e2e8f0;
@@ -1605,6 +1644,287 @@
 
 .woocommerce_page_wc-settings .form-table > tbody > tr > td {
 	border-radius: 12px 0 0 12px !important;
+}
+
+/* ============================================================
+   ORDER SYNCHRONIZATION TABLE
+   ============================================================ */
+
+.activetrail-status-table-container {
+	width: 100%;
+	border-radius: 12px;
+	overflow: hidden;
+	border: 1px solid #e2e8f0;
+	box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
+	background: #fff;
+}
+
+.activetrail-status-table {
+	width: 100%;
+	border-collapse: collapse;
+	border-spacing: 0;
+	font-size: 14px;
+	table-layout: fixed;
+}
+
+/* Column widths */
+.activetrail-status-table .col-sync    { width: 80px;  text-align: center; }
+.activetrail-status-table .col-status  { width: 22%; }
+.activetrail-status-table .col-desc    { width: auto; }
+.activetrail-status-row td.col-desc    { color: #64748b; }
+.activetrail-status-table .col-orders  { width: 80px;  text-align: center; }
+.activetrail-status-table .col-category { width: 130px; text-align: center; }
+
+/* Table header */
+.activetrail-status-table-head th {
+	background: #262e3e;
+	color: #fff;
+	font-weight: 600;
+	font-size: 12px;
+	text-transform: uppercase;
+	letter-spacing: 0.6px;
+	padding: 14px 16px;
+	border: none;
+	border-right: none;
+	border-left: none;
+	text-align: left;
+}
+
+[dir="rtl"] .activetrail-status-table-head th,
+.activetrail-hebrew .activetrail-status-table-head th {
+	text-align: right;
+}
+
+.activetrail-status-table-head th.col-sync,
+.activetrail-status-table-head th.col-orders {
+	text-align: center;
+}
+
+/* Group header rows */
+.activetrail-group-header td {
+	background: #f1f5f9;
+	color: #475569;
+	font-size: 11px;
+	font-weight: 700;
+	text-transform: uppercase;
+	letter-spacing: 0.8px;
+	padding: 8px 16px;
+	border-top: 2px solid #e2e8f0;
+	border-bottom: 1px solid #e2e8f0;
+}
+
+.activetrail-group-pending_group td    { border-left: 3px solid #f59e0b; }
+.activetrail-group-active_group td     { border-left: 3px solid #3b82f6; }
+.activetrail-group-completed_group td  { border-left: 3px solid #10b981; }
+.activetrail-group-cancelled_group td  { border-left: 3px solid #ef4444; }
+.activetrail-group-custom_group td     { border-left: 3px solid #8b5cf6; }
+
+[dir="rtl"] .activetrail-group-pending_group td,
+.activetrail-hebrew .activetrail-group-pending_group td    { border-left: none; border-right: 3px solid #f59e0b; }
+[dir="rtl"] .activetrail-group-active_group td,
+.activetrail-hebrew .activetrail-group-active_group td     { border-left: none; border-right: 3px solid #3b82f6; }
+[dir="rtl"] .activetrail-group-completed_group td,
+.activetrail-hebrew .activetrail-group-completed_group td  { border-left: none; border-right: 3px solid #10b981; }
+[dir="rtl"] .activetrail-group-cancelled_group td,
+.activetrail-hebrew .activetrail-group-cancelled_group td  { border-left: none; border-right: 3px solid #ef4444; }
+[dir="rtl"] .activetrail-group-custom_group td,
+.activetrail-hebrew .activetrail-group-custom_group td     { border-left: none; border-right: 3px solid #8b5cf6; }
+
+/* Status rows */
+.activetrail-status-row td {
+	padding: 12px 16px;
+	border-bottom: 1px solid #f1f5f9;
+	vertical-align: middle;
+	color: #374151;
+}
+
+.activetrail-status-row:last-child td {
+	border-bottom: none;
+}
+
+.activetrail-status-row:hover td {
+	background: #f8fafc;
+}
+
+.activetrail-status-row.sync-enabled td {
+	background: rgba(16, 185, 129, 0.03);
+}
+
+.activetrail-status-row.sync-disabled td {
+	opacity: 0.65;
+}
+
+/* Toggle switch */
+.activetrail-toggle {
+	display: inline-flex;
+	align-items: center;
+	cursor: pointer;
+	position: relative;
+}
+
+.woocommerce_page_wc-settings .activetrail-toggle input[type="checkbox"],
+.activetrail-toggle input[type="checkbox"] {
+	position: absolute !important;
+	opacity: 0 !important;
+	width: 0 !important;
+	height: 0 !important;
+	appearance: none !important;
+	-webkit-appearance: none !important;
+	border: none !important;
+	background: none !important;
+	box-shadow: none !important;
+	transform: none !important;
+	pointer-events: none;
+	margin: 0 !important;
+	padding: 0 !important;
+}
+
+.woocommerce_page_wc-settings .activetrail-toggle input[type="checkbox"]:checked,
+.activetrail-toggle input[type="checkbox"]:checked {
+	background: none !important;
+	border: none !important;
+}
+
+.woocommerce_page_wc-settings .activetrail-toggle input[type="checkbox"]:checked::after,
+.activetrail-toggle input[type="checkbox"]:checked::after {
+	display: none !important;
+}
+
+.activetrail-toggle-slider {
+	display: inline-block;
+	width: 40px;
+	height: 22px;
+	background: #cbd5e1;
+	border-radius: 11px;
+	position: relative;
+	transition: background 0.25s ease;
+	flex-shrink: 0;
+}
+
+.activetrail-toggle-slider::after {
+	content: '';
+	position: absolute;
+	top: 3px;
+	left: 3px;
+	width: 16px;
+	height: 16px;
+	background: #fff;
+	border-radius: 50%;
+	transition: transform 0.25s ease;
+	box-shadow: 0 1px 4px rgba(0,0,0,0.25);
+}
+
+.woocommerce_page_wc-settings .activetrail-toggle input[type="checkbox"]:checked + .activetrail-toggle-slider,
+.activetrail-toggle input[type="checkbox"]:checked + .activetrail-toggle-slider {
+	background: #10b981;
+}
+
+.woocommerce_page_wc-settings .activetrail-toggle input[type="checkbox"]:checked + .activetrail-toggle-slider::after,
+.activetrail-toggle input[type="checkbox"]:checked + .activetrail-toggle-slider::after {
+	transform: translateX(18px);
+}
+
+.activetrail-toggle:hover .activetrail-toggle-slider {
+	box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.15);
+}
+
+/* Custom status badge */
+.activetrail-custom-badge {
+	display: inline-block;
+	margin-left: 6px;
+	padding: 2px 6px;
+	background: #ede9fe;
+	color: #6d28d9;
+	border-radius: 4px;
+	font-size: 10px;
+	font-weight: 600;
+	text-transform: uppercase;
+	letter-spacing: 0.4px;
+	vertical-align: middle;
+}
+
+[dir="rtl"] .activetrail-custom-badge,
+.activetrail-hebrew .activetrail-custom-badge {
+	margin-left: 0;
+	margin-right: 6px;
+}
+
+/* Category badges */
+.activetrail-category-badge {
+	display: inline-block;
+	padding: 4px 10px;
+	border-radius: 20px;
+	font-size: 11px;
+	font-weight: 600;
+	white-space: nowrap;
+}
+
+.activetrail-category-badge.category-pending,
+.activetrail-category-badge.category-on-hold {
+	background: #fef3c7;
+	color: #92400e;
+}
+
+.activetrail-category-badge.category-processing {
+	background: #dbeafe;
+	color: #1e40af;
+}
+
+.activetrail-category-badge.category-completed {
+	background: #d1fae5;
+	color: #065f46;
+}
+
+.activetrail-category-badge.category-cancelled,
+.activetrail-category-badge.category-failed,
+.activetrail-category-badge.category-refunded {
+	background: #fee2e2;
+	color: #991b1b;
+}
+
+.activetrail-category-badge.category-custom {
+	background: #ede9fe;
+	color: #5b21b6;
+}
+
+/* Summary bar */
+.activetrail-status-summary {
+	background: #f8fafc;
+	border-top: 1px solid #e2e8f0;
+	padding: 12px 16px;
+}
+
+.activetrail-status-summary .summary-stats {
+	display: flex;
+	gap: 24px;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: flex-end;
+}
+
+[dir="rtl"] .activetrail-status-summary .summary-stats,
+.activetrail-hebrew .activetrail-status-summary .summary-stats {
+	justify-content: flex-start;
+}
+
+.activetrail-status-summary .stat {
+	font-size: 12px;
+	color: #64748b;
+}
+
+.activetrail-status-summary .stat strong {
+	color: #1e293b;
+	font-size: 14px;
+}
+
+/* Description notice above the table */
+.activetrail-status-table-container ~ .description {
+	margin-bottom: 12px !important;
+}
+
+/* Responsive */
+@media (max-width: 900px) {
+	.activetrail-status-table .col-desc { display: none; }
 }
 
 /* Additional spacing for specific textarea fields */

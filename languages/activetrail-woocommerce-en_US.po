@@ -72,6 +72,9 @@ msgstr "API Key"
 msgid "Enter your ActiveTrail API key. You can find this in your ActiveTrail account settings."
 msgstr "Enter your ActiveTrail API key. You can find this in your ActiveTrail account settings."
 
+msgid "Group"
+msgstr "Group"
+
 msgid "Group ID"
 msgstr "Group ID"
 
@@ -633,10 +636,6 @@ msgstr "Spanish"
 msgid "Français"
 msgstr "French"
 
-# Additional button translations for different languages
-msgid "בדוק חיבור"
-msgstr "בדוק חיבור"
-
 msgid "Probar conexión"
 msgstr "Probar conexión"
 
@@ -660,6 +659,51 @@ msgstr "Guardar grupo"
 
 msgid "Enregistrer le groupe"
 msgstr "Enregistrer le groupe"
+
+msgid "Connect Store"
+msgstr "Connect Store"
+
+msgid "Connecting..."
+msgstr "Connecting..."
+
+msgid "Store connected successfully!"
+msgstr "Store connected successfully!"
+
+msgid "חבר חנות"
+msgstr "חבר חנות"
+
+msgid "Conectar tienda"
+msgstr "Conectar tienda"
+
+msgid "Connecter la boutique"
+msgstr "Connecter la boutique"
+
+msgid "Store connected successfully!"
+msgstr "Store connected successfully!"
+
+msgid "── Load more... ──"
+msgstr "── Load more... ──"
+
+msgid "── טען עוד... ──"
+msgstr "── טען עוד... ──"
+
+msgid "── Cargar más... ──"
+msgstr "── Cargar más... ──"
+
+msgid "── Charger plus... ──"
+msgstr "── Charger plus... ──"
+
+msgid "Connecting the store will be able after saving all the changes by clicking on the blue button in the bottom of the page"
+msgstr "Connecting the store will be able after saving all the changes by clicking on the blue button in the bottom of the page"
+
+msgid "חיבור החנות יתאפשר לאחר שמירת כל השינויים"
+msgstr "חיבור החנות יתאפשר לאחר שמירת כל השינויים"
+
+msgid "La conexión de la tienda estará disponible después de guardar todos los cambios"
+msgstr "La conexión de la tienda estará disponible después de guardar todos los cambios"
+
+msgid "La connexion du magasin sera disponible après avoir sauvegardé toutes les modifications"
+msgstr "La connexion du magasin sera disponible après avoir sauvegardé toutes les modifications"
 
 # Coupon Management Translations
 msgid "Coupons"
@@ -1055,3 +1099,6 @@ msgstr "That there are orders with the selected statuses in this date range"
 
 msgid "That the date range is correct"
 msgstr "That the date range is correct"
+
+msgid "Toggle synchronization"
+msgstr "Toggle synchronization"

@@ -143,6 +143,7 @@ class ActiveTrail_Plugin {
 
 		// Frontend hooks.
 		add_action( 'wp_enqueue_scripts', array( $this, 'enqueue_frontend_scripts' ) );
+		add_action( 'wp_footer', array( $this, 'output_checkout_inline_styles' ), 999 );
 
 		// AJAX hooks.
 		add_action( 'wp_ajax_activetrail_test_api', array( $this, 'ajax_test_api' ) );
@@ -279,6 +280,16 @@ class ActiveTrail_Plugin {
 	}
 
 	/**
+	 * Output late inline styles + JS fix for the checkout consent checkbox.
+	 * Runs at wp_footer priority 999 — after Elementor's dynamic CSS injection —
+	 * so our rules are the last in the cascade. The JS fallback sets inline styles
+	 * directly, which beats any CSS rule regardless of load order.
+	 */
+	public function output_checkout_inline_styles() {
+		// No custom overrides — consent checkbox uses theme/WooCommerce default styling.
+	}
+
+	/**
 	 * AJAX handler for testing API connection
 	 */
 	public function ajax_test_api() {
@@ -311,8 +322,14 @@ class ActiveTrail_Plugin {
 
 		$api_key = isset( $_POST['api_key'] ) ? sanitize_text_field( wp_unslash( $_POST['api_key'] ) ) : '';
 
-		// Use enhanced settings method with caching.
 		$force_refresh = isset( $_POST['force_refresh'] ) && sanitize_text_field( wp_unslash( $_POST['force_refresh'] ) );
+
+		// Page number for pagination (default 1).
+		$page  = isset( $_POST['page'] ) ? absint( $_POST['page'] ) : 1;
+		if ( $page < 1 ) {
+			$page = 1;
+		}
+		$limit = 20;
 
 		// If force refresh is requested, clear cache first.
 		if ( $force_refresh ) {
@@ -322,16 +339,37 @@ class ActiveTrail_Plugin {
 			}
 		}
 
-		// Temporarily set API key for this request.
+		// Always call the API directly with Page + Limit (same as Refresh Groups but paginated).
 		ActiveTrail_Settings::update( 'api_key', $api_key );
-		$groups = ActiveTrail_Settings::get_activetrail_groups( $force_refresh );
+		require_once ACTIVETRAIL_WC_PLUGIN_DIR . 'includes/api/class-activetrail-api-client.php';
+		$api_client = new ActiveTrail_API_Client( $api_key );
+		$result     = $api_client->get_groups( array( 'Page' => $page, 'Limit' => $limit ) );
 
-		// Log for debugging.
-		if ( $force_refresh && function_exists( 'activetrail_logger' ) ) {
-			activetrail_logger()->info( 'Groups refreshed from API - Count: ' . ( isset( $groups['data'] ) ? count( $groups['data'] ) : 0 ), 'GENERAL' );
+		if ( function_exists( 'activetrail_logger' ) ) {
+			activetrail_logger()->info( 'Groups fetched from API - Page: ' . $page . ', Count: ' . ( isset( $result['data'] ) ? count( $result['data'] ) : 0 ), 'GENERAL' );
 		}
 
-		wp_send_json( $groups );
+		if ( ! $result['success'] ) {
+			wp_send_json_error( $result['message'] );
+			return;
+		}
+
+		$formatted_groups = array();
+		foreach ( $result['data'] as $group ) {
+			$id   = isset( $group['Id'] ) ? $group['Id'] : ( isset( $group['id'] ) ? $group['id'] : '' );
+			$name = isset( $group['Name'] ) ? $group['Name'] : ( isset( $group['name'] ) ? $group['name'] : '' );
+			if ( ! empty( $id ) && ! empty( $name ) ) {
+				$formatted_groups[] = array( 'id' => $id, 'name' => $name );
+			}
+		}
+
+		wp_send_json_success(
+			array(
+				'groups'   => $formatted_groups,
+				'has_more' => count( $formatted_groups ) >= $limit,
+				'page'     => $page,
+			)
+		);
 	}
 
 	/**

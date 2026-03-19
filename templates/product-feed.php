@@ -136,7 +136,7 @@ try {
 			'🎉 Feed template completed successfully',
 			ActiveTrail_Logger::LEVEL_INFO,
 			array(
-				'export_type' => $export_type,
+				'export_type' => $activetrail_export_type,
 			)
 		);
 	}
@@ -149,16 +149,15 @@ try {
 				'error_message' => $e->getMessage(),
 				'error_file'    => $e->getFile(),
 				'error_line'    => $e->getLine(),
-				'export_type'   => $export_type,
+				'export_type'   => $activetrail_export_type,
 			)
 		);
 	}
 
 	// Store error output for controller to handle.
-	if ( $feed_format === 'xml' ) {
+	if ( $activetrail_feed_format === 'xml' ) {
 		$GLOBALS['activetrail_feed_output'] = '<?xml version="1.0" encoding="UTF-8"?><error>Feed generation failed: ' . esc_html( $e->getMessage() ) . '</error>';
 	} else {
-		// For JSON errors, store as JSON string for controller to output.
 		$activetrail_wc_error_data = array(
 			'success'   => false,
 			'error'     => 'Feed generation failed: ' . esc_html( $e->getMessage() ),
@@ -168,25 +167,24 @@ try {
 		$GLOBALS['activetrail_feed_error']   = true;
 	}
 } catch ( Error $e ) {
-	if ( $logger ) {
-		$logger->product_feed(
+	if ( $activetrail_logger ) {
+		$activetrail_logger->product_feed(
 			'💥 Fatal error occurred during feed generation',
 			ActiveTrail_Logger::LEVEL_ERROR,
 			array(
 				'error_message' => $e->getMessage(),
 				'error_file'    => $e->getFile(),
 				'error_line'    => $e->getLine(),
-				'export_type'   => $export_type,
-				'feed_format'   => $feed_format,
+				'export_type'   => $activetrail_export_type,
+				'feed_format'   => $activetrail_feed_format,
 			)
 		);
 	}
 
 	// Store error output for controller to handle.
-	if ( $feed_format === 'xml' ) {
+	if ( $activetrail_feed_format === 'xml' ) {
 		$GLOBALS['activetrail_feed_output'] = '<?xml version="1.0" encoding="UTF-8"?><error>Fatal error: ' . esc_html( $e->getMessage() ) . '</error>';
 	} else {
-		// For JSON errors, store as JSON string for controller to output.
 		$activetrail_wc_error_data = array(
 			'success'   => false,
 			'error'     => 'Fatal error: ' . esc_html( $e->getMessage() ),

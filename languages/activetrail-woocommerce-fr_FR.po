@@ -73,6 +73,9 @@ msgstr "Clé API"
 msgid "Enter your ActiveTrail API key. You can find this in your ActiveTrail account settings."
 msgstr "Entrez votre clé API ActiveTrail. Vous pouvez la trouver dans les paramètres de votre compte ActiveTrail."
 
+msgid "Group"
+msgstr "Groupe"
+
 msgid "Group ID"
 msgstr "ID du groupe"
 
@@ -200,9 +203,6 @@ msgstr "Exportez votre catalogue de produits pour Google Merchant Center et le C
 msgid "Save Changes"
 msgstr "Enregistrer les modifications"
 
-msgid "Test Connection"
-msgstr "Tester la connexion"
-
 msgid "Save Key"
 msgstr "Enregistrer la clé"
 
@@ -257,10 +257,6 @@ msgstr "Espagnol"
 msgid "Français"
 msgstr "Français"
 
-# Additional button translations for different languages
-msgid "בדוק חיבור"
-msgstr "בדוק חיבור"
-
 msgid "Probar conexión"
 msgstr "Probar conexión"
 
@@ -284,6 +280,51 @@ msgstr "Guardar grupo"
 
 msgid "Enregistrer le groupe"
 msgstr "Enregistrer le groupe"
+
+msgid "Connect Store"
+msgstr "Connecter la boutique"
+
+msgid "Connecting..."
+msgstr "Connexion en cours..."
+
+msgid "Store connected successfully!"
+msgstr "Boutique connectée avec succès !"
+
+msgid "חבר חנות"
+msgstr "חבר חנות"
+
+msgid "Conectar tienda"
+msgstr "Conectar tienda"
+
+msgid "Connecter la boutique"
+msgstr "Connecter la boutique"
+
+msgid "Store connected successfully!"
+msgstr "Boutique connectée avec succès !"
+
+msgid "── Load more... ──"
+msgstr "── Charger plus... ──"
+
+msgid "── טען עוד... ──"
+msgstr "── טען עוד... ──"
+
+msgid "── Cargar más... ──"
+msgstr "── Cargar más... ──"
+
+msgid "── Charger plus... ──"
+msgstr "── Charger plus... ──"
+
+msgid "Connecting the store will be able after saving all the changes by clicking on the blue button in the bottom of the page"
+msgstr "La connexion du magasin sera disponible après avoir sauvegardé toutes les modifications en cliquant sur le bouton bleu en bas de la page"
+
+msgid "חיבור החנות יתאפשר לאחר שמירת כל השינויים"
+msgstr "חיבור החנות יתאפשר לאחר שמירת כל השינויים"
+
+msgid "La conexión de la tienda estará disponible después de guardar todos los cambios"
+msgstr "La conexión de la tienda estará disponible después de guardar todos los cambios"
+
+msgid "La connexion du magasin sera disponible après avoir sauvegardé toutes les modifications"
+msgstr "La connexion du magasin sera disponible après avoir sauvegardé toutes les modifications"
 
 # New button translations
 msgid "Full Guide"
@@ -601,4 +642,46 @@ msgid "That there are orders with the selected statuses in this date range"
 msgstr "Qu'il y ait des commandes avec les statuts sélectionnés dans cette plage de dates"
 
 msgid "That the date range is correct"
-msgstr "Que la plage de dates soit correcte" 
+msgstr "Que la plage de dates soit correcte"
+
+msgid "Toggle synchronization"
+msgstr "Basculer la synchronisation"
+
+msgid "Sync"
+msgstr "Synchroniser"
+
+msgid "Pending Orders"
+msgstr "Commandes en attente"
+
+msgid "Active Orders"
+msgstr "Commandes actives"
+
+msgid "Completed Orders"
+msgstr "Commandes terminées"
+
+msgid "Cancelled/Failed Orders"
+msgstr "Commandes annulées/échouées"
+
+msgid "Active"
+msgstr "Actif"
+
+msgid "Pending"
+msgstr "En attente"
+
+msgid "Completed"
+msgstr "Terminé"
+
+msgid "Cancelled"
+msgstr "Annulé"
+
+msgid "Custom"
+msgstr "Personnalisé"
+
+msgid "Status"
+msgstr "Statut"
+
+msgid "Description"
+msgstr "Description"
+
+msgid "Category"
+msgstr "Catégorie"

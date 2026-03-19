@@ -236,9 +236,20 @@ class ActiveTrail_User_Registration_Handler {
 	public function save_registration_consent( $customer_id, $new_customer_data, $password_generated ) {
 		try {
 			// Save consent information.
-            // phpcs:ignore WordPress.Security.NonceVerification.Missing -- WordPress registration form handles nonce verification
+			// Check registration form consent first.
+			$has_consent = false;
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- WordPress registration form handles nonce verification
 			if ( isset( $_POST['activetrail_registration_consent'] ) && sanitize_text_field( wp_unslash( $_POST['activetrail_registration_consent'] ) ) ) {
+				$has_consent = true;
+			}
+			// Registration during checkout: consent may come from checkout checkbox (billing_activetrail_consent / activetrail_consent).
+			if ( ! $has_consent && ! empty( $_POST ) && class_exists( 'ActiveTrail_Consent_Helper' ) ) {
+				// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Checkout form context
+				$has_consent = ActiveTrail_Consent_Helper::has_consent_from_data( $_POST );
+			}
+			if ( $has_consent ) {
 				update_user_meta( $customer_id, '_activetrail_registration_consent', 'yes' );
+				update_user_meta( $customer_id, '_activetrail_consent', 'yes' );
 				update_user_meta( $customer_id, '_activetrail_consent_date', current_time( 'mysql' ) );
 				// Add standard meta keys for compatibility with other plugins.
 				update_user_meta( $customer_id, 'activetrail_optin', 'yes' );
@@ -248,9 +259,29 @@ class ActiveTrail_User_Registration_Handler {
 				// This is just to record the consent status.
 			} else {
 				update_user_meta( $customer_id, '_activetrail_registration_consent', 'no' );
+				update_user_meta( $customer_id, '_activetrail_consent', 'no' );
 				// Add standard meta keys for compatibility with other plugins.
 				update_user_meta( $customer_id, 'activetrail_optin', 'no' );
 				update_user_meta( $customer_id, 'activetrail_subscribe', '0' );
+			}
+
+			// Registration during checkout: copy billing fields from POST to user meta
+			// so that prepare_user_data (in handle_user_registration) can send phone, street, zip to ActiveTrail.
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Checkout form context
+			if ( ! empty( $_POST['billing_phone'] ) ) {
+				update_user_meta( $customer_id, 'billing_phone', sanitize_text_field( wp_unslash( $_POST['billing_phone'] ) ) );
+			}
+			if ( ! empty( $_POST['billing_address_1'] ) ) {
+				update_user_meta( $customer_id, 'billing_address_1', sanitize_text_field( wp_unslash( $_POST['billing_address_1'] ) ) );
+			}
+			if ( isset( $_POST['billing_address_2'] ) ) {
+				update_user_meta( $customer_id, 'billing_address_2', sanitize_text_field( wp_unslash( $_POST['billing_address_2'] ) ) );
+			}
+			if ( ! empty( $_POST['billing_city'] ) ) {
+				update_user_meta( $customer_id, 'billing_city', sanitize_text_field( wp_unslash( $_POST['billing_city'] ) ) );
+			}
+			if ( ! empty( $_POST['billing_postcode'] ) ) {
+				update_user_meta( $customer_id, 'billing_postcode', sanitize_text_field( wp_unslash( $_POST['billing_postcode'] ) ) );
 			}
 		} catch ( Exception $e ) {
 			// Log the error but don't fail the registration.
@@ -383,9 +414,11 @@ class ActiveTrail_User_Registration_Handler {
 		// Combine address lines.
 		$address = trim( $address_1 . ' ' . $address_2 );
 
-		// Get consent information.
-		$consent           = get_user_meta( $user->ID, '_activetrail_registration_consent', true );
-		$subscriber_status = ( $consent === 'yes' ) ? true : false;
+		// Get consent information from both registration and checkout consent.
+		$reg_consent     = get_user_meta( $user->ID, '_activetrail_registration_consent', true );
+		$checkout_consent = get_user_meta( $user->ID, '_activetrail_consent', true );
+		$has_consent     = ( $reg_consent === 'yes' || $checkout_consent === 'yes' );
+		$subscriber_status = $has_consent;
 
 		// Format data according to what the API client expects.
 		$user_data = array(
@@ -398,7 +431,7 @@ class ActiveTrail_User_Registration_Handler {
 			'city'               => $city ? $city : '',
 			'zip_code'           => $postcode ? $postcode : '',
 			'postcode'           => $postcode ? $postcode : '', // Also include as postcode for compatibility
-			'consent'            => $consent === 'yes',
+			'consent'            => $has_consent,
 			'subscriptionStatus' => $subscriber_status, // Always set explicitly
 			'registration_date'  => $user->user_registered,
 			'source'             => 'woocommerce_registration',

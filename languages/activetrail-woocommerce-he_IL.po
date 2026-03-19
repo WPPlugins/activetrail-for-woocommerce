@@ -73,6 +73,9 @@ msgstr "מפתח API"
 msgid "Enter your ActiveTrail API key. You can find this in your ActiveTrail account settings."
 msgstr "הזן את מפתח ה-API של ActiveTrail. תוכל למצוא אותו בהגדרות החשבון שלך ב-ActiveTrail."
 
+msgid "Group"
+msgstr "קבוצה"
+
 msgid "Group ID"
 msgstr "מזהה קבוצה"
 
@@ -244,9 +247,6 @@ msgstr "שמור מפתח"
 
 msgid "Refresh Groups"
 msgstr "רענן קבוצות"
-
-msgid "Test Connection"
-msgstr "בדוק חיבור"
 
 msgid "Connection successful"
 msgstr "החיבור הצליח"
@@ -744,10 +744,6 @@ msgstr "ספרדית"
 msgid "Français"
 msgstr "צרפתית"
 
-# Additional button translations for different languages
-msgid "בדוק חיבור"
-msgstr "בדוק חיבור"
-
 msgid "Probar conexión"
 msgstr "Probar conexión"
 
@@ -771,6 +767,51 @@ msgstr "Guardar grupo"
 
 msgid "Enregistrer le groupe"
 msgstr "Enregistrer le groupe"
+
+msgid "Connect Store"
+msgstr "חבר חנות"
+
+msgid "Connecting..."
+msgstr "מתחבר..."
+
+msgid "Store connected successfully!"
+msgstr "החנות חוברה בהצלחה!"
+
+msgid "חבר חנות"
+msgstr "חבר חנות"
+
+msgid "Conectar tienda"
+msgstr "Conectar tienda"
+
+msgid "Connecter la boutique"
+msgstr "Connecter la boutique"
+
+msgid "Store connected successfully!"
+msgstr "החנות מחוברת בהצלחה!"
+
+msgid "── Load more... ──"
+msgstr "── טען עוד... ──"
+
+msgid "── טען עוד... ──"
+msgstr "── טען עוד... ──"
+
+msgid "── Cargar más... ──"
+msgstr "── Cargar más... ──"
+
+msgid "── Charger plus... ──"
+msgstr "── Charger plus... ──"
+
+msgid "Connecting the store will be able after saving all the changes by clicking on the blue button in the bottom of the page"
+msgstr "חיבור החנות יתאפשר לאחר הזנה ושמירת מפתח API, בחירת קבוצה ושמירת כל השינויים בלחיצה על הכפתור הכחול בתחתית העמוד."
+
+msgid "חיבור החנות יתאפשר לאחר שמירת כל השינויים"
+msgstr "חיבור החנות יתאפשר לאחר שמירת כל השינויים"
+
+msgid "La conexión de la tienda estará disponible después de guardar todos los cambios"
+msgstr "La conexión de la tienda estará disponible después de guardar todos los cambios"
+
+msgid "La connexion du magasin sera disponible après avoir sauvegardé toutes les modifications"
+msgstr "La connexion du magasin sera disponible après avoir sauvegardé toutes les modifications"
 
 # Coupon Management Translations
 msgid "Coupons"
@@ -1246,3 +1287,6 @@ msgstr "שיש הזמנות עם הסטטוסים שנבחרו בטווח התא
 
 msgid "That the date range is correct"
 msgstr "שטווח התאריכים נכון"
+
+msgid "Toggle synchronization"
+msgstr "החלף סנכרון"

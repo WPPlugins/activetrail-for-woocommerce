@@ -41,14 +41,17 @@
 		 * Bind events
 		 */
 		bindEvents: function () {
-			// Test API connection button
-			$( document ).on( 'click', '#activetrail-test-connection', this.testConnection );
-
 			// Save API key button
 			$( document ).on( 'click', '#activetrail-save-api-key-btn', this.saveApiKey );
 
+			// Connect Store button
+			$( document ).on( 'click', '#activetrail-connect-store-btn', this.connectStore );
+
 			// Save group button
 			$( document ).on( 'click', '#activetrail-save-group-btn', this.saveGroup );
+
+			// Load more groups (select change)
+			$( document ).on( 'change', '#activetrail_group_id', this.onGroupSelectChange );
 
 			// Historical sync buttons
 			$( document ).on( 'click', '#start-sync-contacts-only, #start-sync-contacts-orders', this.handleSyncClick );
@@ -151,7 +154,9 @@
 		checkApiKey: function () {
 			var apiKey = $( '#activetrail_api_key' ).val();
 			if (apiKey && apiKey.length > 10) {
-				this.loadGroups();
+				// Groups are already rendered by PHP on page load.
+				// Just initialise the pagination counter so 'Load more' starts at page 2.
+				$( '#activetrail_group_id' ).data( 'at-page', 1 );
 			}
 		},
 
@@ -170,7 +175,7 @@
 				// Force refresh groups (bypass cache)
 				setTimeout(
 					function () {
-						self.loadGroups( true );
+						self.loadGroups( null, true );
 					},
 					500
 				); // Small delay to ensure settings are saved
@@ -294,17 +299,7 @@
 						}
 					},
 					complete: function () {
-						// Restore button text in current language
-						if (currentLanguage === 'he_IL') {
-							$button.prop( 'disabled', false ).text( 'בדוק חיבור' );
-						} else if (currentLanguage === 'es_ES') {
-							$button.prop( 'disabled', false ).text( 'Probar conexión' );
-						} else if (currentLanguage === 'fr_FR') {
-							$button.prop( 'disabled', false ).text( 'Tester la connexion' );
-						} else {
-							var buttonText = activetrail_admin && activetrail_admin.strings && activetrail_admin.strings.test_connection ? activetrail_admin.strings.test_connection : 'Test Connection';
-							$button.prop( 'disabled', false ).text( buttonText );
-						}
+						$button.prop( 'disabled', false );
 					}
 				}
 			);
@@ -399,6 +394,9 @@
 						
 						// Refresh groups dropdown
 						ActiveTrailAdmin.loadGroups( null, true );
+
+						// Unlock Group section now that the API key is saved
+						$( '#activetrail-group-section-wrapper' ).removeClass( 'at-group-locked' );
 					} else {
 						var errorMessage = ( response && response.data ) ? response.data : 'Unknown error';
 						if ( typeof errorMessage === 'object' && errorMessage.message ) {
@@ -534,6 +532,13 @@
 							group_name: selectedText,
 							timestamp: new Date().toISOString()
 						} );
+
+						// Enable Connect Store button now that a group is saved
+						var $connectBtn = $( '#activetrail-connect-store-btn' );
+						if ( ! $connectBtn.hasClass( 'at-connect-ready' ) ) {
+							$connectBtn.prop( 'disabled', false ).addClass( 'at-connect-ready' );
+						}
+
 					} else {
 						var errorMsg = response.data || 'Unknown error';
 						$status.html( '<div class="notice notice-error inline"><p>❌ ' + errorMsg + '</p></div>' );
@@ -552,17 +557,99 @@
 					$status.html( '<div class="notice notice-error inline"><p>❌ ' + errorMsg + '</p></div>' );
 				},
 				complete: function () {
-					// Restore button text in current language
-					if (currentLanguage === 'he_IL') {
-						$button.prop( 'disabled', false ).text( 'שמור קבוצה' );
-					} else if (currentLanguage === 'es_ES') {
-						$button.prop( 'disabled', false ).text( 'Guardar grupo' );
-					} else if (currentLanguage === 'fr_FR') {
-						$button.prop( 'disabled', false ).text( 'Enregistrer le groupe' );
-					} else {
-						$button.prop( 'disabled', false ).text( originalText || 'Save Group' );
-					}
+					$button.prop( 'disabled', false );
 				}
+			} );
+
+			return false;
+		},
+
+		/**
+		 * Handle group select change — triggers "load more" when that option is chosen
+		 */
+		onGroupSelectChange: function () {
+			var $select = $( this );
+			if ($select.val() === '__load_more__') {
+				// Restore the previously selected real group so selection isn't lost
+				var previousValue = $select.data( 'at-selected' ) || '';
+				$select.val( previousValue );
+				var nextPage = ( $select.data( 'at-page' ) || 1 ) + 1;
+				ActiveTrailAdmin.loadGroups( null, false, nextPage );
+			} else if ($select.val() !== '' && $select.val() !== null) {
+				// Track the last real group selection
+				$select.data( 'at-selected', $select.val() );
+			}
+		},
+
+		/**
+		 * Connect store to ActiveTrail
+		 */
+		connectStore: function (e) {
+			e.preventDefault();
+			e.stopPropagation();
+
+			var $button = $( this );
+			var $status = $( '#activetrail-connect-store-status' );
+			var currentLanguage = $( '.activetrail-language-select' ).val() || 'en_US';
+
+			if ( $button.prop( 'disabled' ) ) {
+				return false;
+			}
+
+			// Show loading state
+			var originalText = $button.text();
+			$button.prop( 'disabled', true ).text(
+				activetrail_admin && activetrail_admin.strings && activetrail_admin.strings.connecting_store
+					? activetrail_admin.strings.connecting_store
+					: 'Connecting...'
+			);
+			$status.html( '' );
+
+			$.ajax( {
+				url: activetrail_admin.ajax_url,
+				type: 'POST',
+				data: {
+					action: 'activetrail_connect_store',
+					nonce: activetrail_admin.nonce
+				},
+				success: function (response) {
+					if ( response && response.success ) {
+						var successMsg = ( activetrail_admin && activetrail_admin.strings && activetrail_admin.strings.store_connected )
+							? activetrail_admin.strings.store_connected
+							: 'Store connected successfully!';
+						$status.html( '<div class="notice notice-success inline"><p>✅ ' + successMsg + '</p></div>' );
+
+						// Update button to connected state immediately — no page reload needed.
+						var currentLanguage = $( '.activetrail-language-select' ).val() || 'en_US';
+						var connectedLabel;
+						if ( currentLanguage === 'he_IL' ) {
+							connectedLabel = activetrail_admin.strings.store_connected_hebrew || 'החנות מחוברת בהצלחה!';
+						} else if ( currentLanguage === 'es_ES' ) {
+							connectedLabel = activetrail_admin.strings.store_connected_spanish || '¡Tienda conectada exitosamente!';
+						} else if ( currentLanguage === 'fr_FR' ) {
+							connectedLabel = activetrail_admin.strings.store_connected_french || 'Boutique connectée avec succès !';
+						} else {
+							connectedLabel = activetrail_admin.strings.store_connected || 'Store connected successfully!';
+						}
+						$button.text( connectedLabel ).css( {
+							'pointer-events': 'none',
+							'cursor': 'default',
+							'background-color': '#21C49B',
+							'border-color': '#1aab87',
+							'color': '#fff'
+						} ).prop( 'disabled', false );
+						activetrail_admin.store_is_connected = true;
+					} else {
+						var errorMsg = ( response && response.data ) ? response.data : 'Connection failed';
+						$status.html( '<div class="notice notice-error inline"><p>❌ ' + errorMsg + '</p></div>' );
+						$button.prop( 'disabled', false ).text( originalText );
+					}
+				},
+				error: function () {
+					$status.html( '<div class="notice notice-error inline"><p>❌ Network error occurred</p></div>' );
+					$button.prop( 'disabled', false ).text( originalText );
+				},
+				complete: function () {}
 			} );
 
 			return false;
@@ -1132,10 +1219,12 @@
 		/**
 		 * Load groups from API
 		 */
-		loadGroups: function (e, forceRefresh) {
+		loadGroups: function (e, forceRefresh, page) {
 			if (e) {
 				e.preventDefault();
 			}
+
+			page = page || 1;
 
 			var $select = $( '#activetrail_group_id' );
 			var $status = $( '#activetrail-groups-status' );
@@ -1148,7 +1237,16 @@
 			// Get current language for proper translations
 			var currentLanguage = $( '.activetrail-language-select' ).val() || 'en_US';
 
-			$select.prop( 'disabled', true );
+			// Save current selection before any changes
+			var currentValue = $select.val();
+
+			// On page 1 disable the select; on subsequent pages keep it usable
+			if (page === 1) {
+				$select.prop( 'disabled', true );
+			}
+
+			// Remove any existing "load more" option before issuing the request
+			$select.find( 'option[value="__load_more__"]' ).remove();
 
 			// Show loading status in current language
 			if (currentLanguage === 'he_IL') {
@@ -1174,35 +1272,37 @@
 						action: 'activetrail_get_groups',
 						api_key: apiKey,
 						force_refresh: forceRefresh ? 1 : 0,
+						page: page,
 						nonce: activetrail_admin.nonce
 					},
 					success: function (response) {
 						console.log( '[ActiveTrail] Groups response:', response );
 
-						if (response.success && response.data) {
-							var currentValue = $select.val();
-							var groupsCount  = response.data.length;
+						if (response.success && response.data && response.data.groups) {
+							var groups      = response.data.groups;
+							var groupsCount = groups.length;
+							var hasMore     = response.data.has_more;
 
 							// Log groups count for debugging
-							if (forceRefresh) {
-								console.log( '[ActiveTrail] Groups refreshed successfully - Count: ' + groupsCount );
+							console.log( '[ActiveTrail] Groups loaded - Count: ' + groupsCount + ', hasMore: ' + hasMore + ', page: ' + page );
+
+							if (page === 1) {
+								// Page 1: replace all options
+								if (currentLanguage === 'he_IL') {
+									$select.empty().append( '<option value="">בחר קבוצה...</option>' );
+								} else if (currentLanguage === 'es_ES') {
+									$select.empty().append( '<option value="">Seleccionar grupo...</option>' );
+								} else if (currentLanguage === 'fr_FR') {
+									$select.empty().append( '<option value="">Sélectionner un groupe...</option>' );
+								} else {
+									$select.empty().append( '<option value="">Select a group...</option>' );
+								}
 							}
 
-							// Add group options in current language
-							if (currentLanguage === 'he_IL') {
-								$select.empty().append( '<option value="">בחר קבוצה...</option>' );
-							} else if (currentLanguage === 'es_ES') {
-								$select.empty().append( '<option value="">Seleccionar grupo...</option>' );
-							} else if (currentLanguage === 'fr_FR') {
-								$select.empty().append( '<option value="">Sélectionner un groupe...</option>' );
-							} else {
-								$select.empty().append( '<option value="">Select a group...</option>' );
-							}
-
+							// Append fetched groups
 							$.each(
-								response.data,
+								groups,
 								function (index, group) {
-									// Handle both possible API response formats (id/Id, name/Name)
 									var groupId   = group.id || group.Id || '';
 									var groupName = group.name || group.Name || '';
 									var selected  = (groupId == currentValue) ? 'selected' : '';
@@ -1210,15 +1310,34 @@
 								}
 							);
 
-							// Show success status in current language
+							// Store current page on the element for the "load more" handler
+							$select.data( 'at-page', page );
+
+							// Always show "Load more" on page 1, or if a subsequent page returned results.
+							// Remove it (don't add) only when a subsequent page returns 0 groups (end of list).
+							if (page === 1 || groupsCount > 0) {
+								var loadMoreText = currentLanguage === 'he_IL' ? '── טען עוד... ──' :
+									currentLanguage === 'es_ES' ? '── Cargar más... ──' :
+									currentLanguage === 'fr_FR' ? '── Charger plus... ──' :
+									'── Load more... ──';
+								$select.append( '<option value="__load_more__">' + loadMoreText + '</option>' );
+							}
+
+							// Restore the previously selected value on page 1
+							if (page === 1 && currentValue) {
+								$select.val( currentValue );
+							}
+
+							// Show success status with total count of loaded options
+							var totalShown = $select.find( 'option:not([value=""]):not([value="__load_more__"])' ).length;
 							if (currentLanguage === 'he_IL') {
-								$status.html( '<span class="success">✅ הקבוצות נטענו בהצלחה (' + groupsCount + ' קבוצות)</span>' );
+								$status.html( '<span class="success">✅ הקבוצות נטענו בהצלחה (' + totalShown + ' קבוצות)</span>' );
 							} else if (currentLanguage === 'es_ES') {
-								$status.html( '<span class="success">✅ Grupos cargados exitosamente (' + groupsCount + ' grupos)</span>' );
+								$status.html( '<span class="success">✅ Grupos cargados exitosamente (' + totalShown + ' grupos)</span>' );
 							} else if (currentLanguage === 'fr_FR') {
-								$status.html( '<span class="success">✅ Groupes chargés avec succès (' + groupsCount + ' groupes)</span>' );
+								$status.html( '<span class="success">✅ Groupes chargés avec succès (' + totalShown + ' groupes)</span>' );
 							} else {
-								$status.html( '<span class="success">' + activetrail_admin.strings.groups_loaded + ' (' + groupsCount + ' groups)</span>' );
+								$status.html( '<span class="success">' + activetrail_admin.strings.groups_loaded + ' (' + totalShown + ' groups)</span>' );
 							}
 						} else {
 							// Show error status in current language
@@ -1673,19 +1792,6 @@
 			function updateAllActiveTrailButtons() {
 				var currentLanguage = $( '.activetrail-language-select' ).val() || 'en_US';
 
-				// Update Test Connection button
-				var $testButton = $( '#activetrail-test-connection' );
-				if ($testButton.length > 0) {
-					if (currentLanguage === 'he_IL') {
-						$testButton.text( 'בדוק חיבור' );
-					} else if (currentLanguage === 'es_ES') {
-						$testButton.text( 'Probar conexión' );
-					} else if (currentLanguage === 'fr_FR') {
-						$testButton.text( 'Tester la connexion' );
-					} else {
-						$testButton.text( 'Test Connection' );
-					}
-				}
 
 				// Update Refresh Groups button
 				var $refreshButton = $( '#activetrail-refresh-groups' );
@@ -1712,6 +1818,32 @@
 						$saveGroupButton.text( 'Enregistrer le groupe' );
 					} else {
 						$saveGroupButton.text( 'Save Group' );
+					}
+				}
+
+				// Update Connect Store button text
+				var $connectStoreButton = $( '#activetrail-connect-store-btn' );
+				if ($connectStoreButton.length > 0) {
+					if ( activetrail_admin.store_is_connected ) {
+						if (currentLanguage === 'he_IL') {
+							$connectStoreButton.text( activetrail_admin.strings.store_connected_hebrew || 'החנות מחוברת בהצלחה!' );
+						} else if (currentLanguage === 'es_ES') {
+							$connectStoreButton.text( activetrail_admin.strings.store_connected_spanish || '¡Tienda conectada exitosamente!' );
+						} else if (currentLanguage === 'fr_FR') {
+							$connectStoreButton.text( activetrail_admin.strings.store_connected_french || 'Boutique connectée avec succès !' );
+						} else {
+							$connectStoreButton.text( activetrail_admin.strings.store_connected || 'Store connected successfully!' );
+						}
+					} else {
+						if (currentLanguage === 'he_IL') {
+							$connectStoreButton.text( activetrail_admin.strings.connect_store_hebrew || 'חבר חנות' );
+						} else if (currentLanguage === 'es_ES') {
+							$connectStoreButton.text( activetrail_admin.strings.connect_store_spanish || 'Conectar tienda' );
+						} else if (currentLanguage === 'fr_FR') {
+							$connectStoreButton.text( activetrail_admin.strings.connect_store_french || 'Connecter la boutique' );
+						} else {
+							$connectStoreButton.text( activetrail_admin.strings.connect_store || 'Connect Store' );
+						}
 					}
 				}
 			}
@@ -1862,8 +1994,7 @@
 												setTimeout( updateSaveButtonText, 100 );
 											}
 											// Also check for ActiveTrail buttons
-											if ($node.attr( 'id' ) === 'activetrail-test-connection' ||
-											$node.attr( 'id' ) === 'activetrail-refresh-groups' ||
+											if ($node.attr( 'id' ) === 'activetrail-refresh-groups' ||
 											$node.attr( 'id' ) === 'activetrail-save-group-btn') {
 												setTimeout( updateAllActiveTrailButtons, 100 );
 											}
@@ -1972,42 +2103,18 @@
 		}
 	);
 
-	// Add test connection button after API key field
-	function createTestConnectionButton() {
-		var $apiKeyField = $( '#activetrail_api_key' );
-		if ($apiKeyField.length && ! $( '#activetrail-test-connection' ).length) {
-			var buttonText  = activetrail_admin && activetrail_admin.strings && activetrail_admin.strings.test_connection ? activetrail_admin.strings.test_connection : 'Test Connection';
-			var $testButton = $( '<button type="button" id="activetrail-test-connection" class="button button-secondary" style="margin-left: 10px;">' + buttonText + '</button>' );
-			var $status     = $( '<div id="activetrail-connection-status" style="margin-top: 5px;"></div>' );
-
-			$apiKeyField.after( $testButton ).after( $status );
-		}
-	}
-
-	// Create button when DOM is ready and when translations are loaded
-	$( document ).ready(
-		function () {
-			// Try to create button immediately
-			createTestConnectionButton();
-
-			// If translations aren't loaded yet, wait a bit and try again
-			if ( ! activetrail_admin || ! activetrail_admin.strings) {
-				setTimeout( createTestConnectionButton, 100 );
-				setTimeout( createTestConnectionButton, 500 );
-				setTimeout( createTestConnectionButton, 1000 );
-			}
-		}
-	);
-
 	// Add refresh groups button after group select
 	function createRefreshGroupsButton() {
 		var $groupField = $( '#activetrail_group_id' );
 		if ($groupField.length && ! $( '#activetrail-refresh-groups' ).length) {
 			var buttonText     = activetrail_admin && activetrail_admin.strings && activetrail_admin.strings.refresh_groups ? activetrail_admin.strings.refresh_groups : 'Refresh Groups';
-			var $refreshButton = $( '<button type="button" id="activetrail-refresh-groups" class="button button-secondary" style="margin-left: 10px;">' + buttonText + '</button>' );
-			var $status        = $( '<div id="activetrail-groups-status" style="margin-top: 5px;"></div>' );
+			var $refreshButton = $( '<button type="button" id="activetrail-refresh-groups" class="button button-secondary">' + buttonText + '</button>' );
+			var $status        = $( '<span id="activetrail-groups-status" style="flex: 1; min-width: 0;"></span>' );
 
-			$groupField.after( $refreshButton ).after( $status );
+			// Insert refresh button after the select, inside the flex row.
+			// Insert groups-status before group-status so it stays inside the flex row.
+			$groupField.after( $refreshButton );
+			$( '#activetrail-group-status' ).before( $status );
 		}
 	}
 
