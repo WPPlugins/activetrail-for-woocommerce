@@ -388,6 +388,7 @@
 							successMsg = 'Clé API enregistrée avec succès !';
 						}
 						$status.html( '<div class="notice notice-success inline"><p>✅ ' + successMsg + '</p></div>' );
+						setTimeout( function () { $status.fadeOut(); }, 3000 );
 						
 						// Update stored API key
 						ActiveTrailAdmin.previousApiKey = apiKeyValue;
@@ -527,6 +528,7 @@
 							successMsg = 'Groupe enregistré avec succès ! (' + selectedText + ')';
 						}
 						$status.html( '<div class="notice notice-success inline"><p>✅ ' + successMsg + '</p></div>' );
+						setTimeout( function () { $status.fadeOut(); }, 3000 );
 						console.log( '[ActiveTrail] Group saved:', {
 							group_id: selectedValue,
 							group_name: selectedText,
@@ -618,6 +620,7 @@
 							? activetrail_admin.strings.store_connected
 							: 'Store connected successfully!';
 						$status.html( '<div class="notice notice-success inline"><p>✅ ' + successMsg + '</p></div>' );
+						setTimeout( function () { $status.fadeOut(); }, 3000 );
 
 						// Update button to connected state immediately — no page reload needed.
 						var currentLanguage = $( '.activetrail-language-select' ).val() || 'en_US';

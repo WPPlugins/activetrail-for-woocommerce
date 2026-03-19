@@ -6,7 +6,7 @@ Tags: activetrail ,ActiveTrail, ActiveTrail for WooCommerce, ActiveTrail WooComm
 Requires at least: 6.0
 Tested up to: 6.9
 Requires PHP: 7.4
-Stable tag: 1.1.7
+Stable tag: 1.1.8
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -163,6 +163,10 @@ Relevant policies:
 
 == Changelog ==
 
+
+= 1.1.8 =
+* Fix: Product XML catalog feed now correctly loads products (resolved hook priority race condition with WooCommerce post type registration)
+* Fix: Admin success messages (API key saved, group saved, store connected) now auto-dismiss after 3 seconds
 
 = 1.0.0 =
 = 1.0.1 =
