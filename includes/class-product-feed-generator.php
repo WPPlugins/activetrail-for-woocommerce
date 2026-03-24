@@ -245,7 +245,7 @@ class ActiveTrail_Product_Feed_Generator {
 			'availability'  => $product->is_in_stock() ? 'in stock' : 'out of stock',
 			'price'         => $this->format_price( wc_get_price_to_display( $product ) ),
 			'sale_price'    => $product->is_on_sale() ? $this->format_price( wc_get_price_to_display( $product, array( 'price' => $product->get_sale_price() ) ) ) : '',
-			'sku'           => $product->get_sku(),
+			'sku'           => $product->get_sku() ?: (string) $product->get_id(),
 			'brand'         => $this->get_brand( $product->get_id() ),
 			'category'      => $this->get_category( $product->get_id() ),
 			'item_group_id' => '',
@@ -312,6 +312,9 @@ class ActiveTrail_Product_Feed_Generator {
 		if ( empty( $desc ) && $parent ) {
 			$desc = $parent->get_short_description();
 		}
+		if ( empty( $desc ) ) {
+			$desc = $parent ? $parent->get_name() : $product->get_name();
+		}
 		return wp_strip_all_tags( $desc );
 	}
 
@@ -343,7 +346,7 @@ class ActiveTrail_Product_Feed_Generator {
 		if ( ! is_wp_error( $terms ) && ! empty( $terms ) ) {
 			return implode( ' > ', $terms );
 		}
-		return '';
+		return __( 'Uncategorized', 'woocommerce' );
 	}
 
 	/**

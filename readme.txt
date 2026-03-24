@@ -6,7 +6,7 @@ Tags: activetrail ,ActiveTrail, ActiveTrail for WooCommerce, ActiveTrail WooComm
 Requires at least: 6.0
 Tested up to: 6.9
 Requires PHP: 7.4
-Stable tag: 1.1.9
+Stable tag: 1.2.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -163,6 +163,11 @@ Relevant policies:
 
 == Changelog ==
 
+
+= 1.2.0 =
+* Fix: Product feed now always includes a description (falls back to product title if description and short description are both empty)
+* Fix: Product feed now always includes a MPN/SKU value (falls back to product ID if no SKU is set)
+* Fix: Product feed now always includes a product type (falls back to "Uncategorized" if no category is assigned)
 
 = 1.1.9 =
 * Fix: Connect Store now always includes the XML catalog URI in the API payload (removed unreliable loopback self-test that silently dropped the catalog URL in most hosting environments)
