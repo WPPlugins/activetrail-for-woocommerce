@@ -425,12 +425,15 @@ class ActiveTrail_Product_Feed_Generator {
 	/**
 	 * Escape a value for safe inclusion in XML.
 	 * Decodes HTML entities first to prevent double-encoding (e.g. &amp; → &amp;amp;).
+	 * Strips control characters that are invalid in XML 1.0 (e.g. values 0-8, 11, 12, 14-31)
+	 * which can appear in content pasted from Word, Excel, or other external sources.
 	 *
 	 * @param string $value Raw string.
 	 * @return string
 	 */
 	private function xml_escape( $value ) {
 		$decoded = html_entity_decode( (string) $value, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
-		return htmlspecialchars( $decoded, ENT_XML1 | ENT_COMPAT, 'UTF-8' );
+		$cleaned = preg_replace( '/[^\x09\x0A\x0D\x20-\x{D7FF}\x{E000}-\x{FFFD}\x{10000}-\x{10FFFF}]/u', '', $decoded );
+		return htmlspecialchars( $cleaned ?? $decoded, ENT_XML1 | ENT_COMPAT, 'UTF-8' );
 	}
 }
