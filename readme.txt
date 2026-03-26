@@ -6,7 +6,7 @@ Tags: activetrail ,ActiveTrail, ActiveTrail for WooCommerce, ActiveTrail WooComm
 Requires at least: 6.0
 Tested up to: 6.9
 Requires PHP: 7.4
-Stable tag: 1.2.0
+Stable tag: 1.2.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -163,6 +163,13 @@ Relevant policies:
 
 == Changelog ==
 
+
+= 1.2.1 =
+* Fix: Product feed image URLs are now always absolute (prevents relative URL issue on migrated or misconfigured hosts)
+* Fix: Product and variation links now fall back to home URL if permalink is unavailable
+* Fix: Variation image fallback to parent image now works correctly after absolute URL normalization
+* Fix: Sale price no longer outputs 0.00 for scheduled sales with an empty sale price field
+* Fix: HTML entities in product titles, descriptions, brands, and categories are no longer double-encoded in the XML feed
 
 = 1.2.0 =
 * Fix: Product feed now always includes a description (falls back to product title if description and short description are both empty)

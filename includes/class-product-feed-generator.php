@@ -240,11 +240,11 @@ class ActiveTrail_Product_Feed_Generator {
 			'id'            => $product->get_id(),
 			'title'         => $product->get_name(),
 			'description'   => $this->get_description( $product ),
-			'link'          => get_permalink( $product->get_id() ),
+			'link'          => $this->make_absolute_url( get_permalink( $product->get_id() ) ?: home_url() ),
 			'image_link'    => $this->get_image_url( $product ),
 			'availability'  => $product->is_in_stock() ? 'in stock' : 'out of stock',
 			'price'         => $this->format_price( wc_get_price_to_display( $product ) ),
-			'sale_price'    => $product->is_on_sale() ? $this->format_price( wc_get_price_to_display( $product, array( 'price' => $product->get_sale_price() ) ) ) : '',
+			'sale_price'    => ( $product->is_on_sale() && '' !== $product->get_sale_price() ) ? $this->format_price( wc_get_price_to_display( $product, array( 'price' => $product->get_sale_price() ) ) ) : '',
 			'sku'           => $product->get_sku() ?: (string) $product->get_id(),
 			'brand'         => $this->get_brand( $product->get_id() ),
 			'category'      => $this->get_category( $product->get_id() ),
@@ -273,8 +273,9 @@ class ActiveTrail_Product_Feed_Generator {
 		}
 
 		// Use variation image if available, fall back to parent image.
-		$image_url = $this->get_image_url( $variation );
-		if ( empty( $image_url ) || $image_url === wc_placeholder_img_src() ) {
+		$image_url        = $this->get_image_url( $variation );
+		$placeholder_url  = $this->make_absolute_url( wc_placeholder_img_src() );
+		if ( empty( $image_url ) || $image_url === $placeholder_url ) {
 			$image_url = $this->get_image_url( $parent );
 		}
 
@@ -282,12 +283,12 @@ class ActiveTrail_Product_Feed_Generator {
 			'id'            => $variation->get_id(),
 			'title'         => $title,
 			'description'   => $this->get_description( $variation, $parent ),
-			'link'          => get_permalink( $parent->get_id() ),
+			'link'          => $this->make_absolute_url( get_permalink( $parent->get_id() ) ?: home_url() ),
 			'image_link'    => $image_url,
 			'availability'  => $variation->is_in_stock() ? 'in stock' : 'out of stock',
 			'price'         => $this->format_price( wc_get_price_to_display( $variation ) ),
-			'sale_price'    => $variation->is_on_sale() ? $this->format_price( wc_get_price_to_display( $variation, array( 'price' => $variation->get_sale_price() ) ) ) : '',
-			'sku'           => $variation->get_sku() ?: $parent->get_sku(),
+			'sale_price'    => ( $variation->is_on_sale() && '' !== $variation->get_sale_price() ) ? $this->format_price( wc_get_price_to_display( $variation, array( 'price' => $variation->get_sale_price() ) ) ) : '',
+			'sku'           => $variation->get_sku() ?: $parent->get_sku() ?: (string) $variation->get_id(),
 			'brand'         => $this->get_brand( $parent->get_id() ),
 			'category'      => $this->get_category( $parent->get_id() ),
 			'item_group_id' => $parent->get_id(),
@@ -329,10 +330,27 @@ class ActiveTrail_Product_Feed_Generator {
 		if ( $image_id ) {
 			$url = wp_get_attachment_url( $image_id );
 			if ( $url ) {
-				return $url;
+				return $this->make_absolute_url( $url );
 			}
 		}
-		return wc_placeholder_img_src();
+		return $this->make_absolute_url( wc_placeholder_img_src() );
+	}
+
+	/**
+	 * Ensure a URL is absolute. Some hosts/migrations store relative paths.
+	 * Prepends home_url() if the URL does not start with http:// or https://.
+	 *
+	 * @param string $url Raw URL (may be relative or absolute).
+	 * @return string Always an absolute URL.
+	 */
+	private function make_absolute_url( $url ) {
+		if ( empty( $url ) ) {
+			return '';
+		}
+		if ( strpos( $url, 'http://' ) === 0 || strpos( $url, 'https://' ) === 0 ) {
+			return $url;
+		}
+		return set_url_scheme( home_url( '/' . ltrim( $url, '/' ) ) );
 	}
 
 	/**
@@ -379,11 +397,13 @@ class ActiveTrail_Product_Feed_Generator {
 
 	/**
 	 * Escape a value for safe inclusion in XML.
+	 * Decodes HTML entities first to prevent double-encoding (e.g. &amp; → &amp;amp;).
 	 *
 	 * @param string $value Raw string.
 	 * @return string
 	 */
 	private function xml_escape( $value ) {
-		return htmlspecialchars( (string) $value, ENT_XML1 | ENT_COMPAT, 'UTF-8' );
+		$decoded = html_entity_decode( (string) $value, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		return htmlspecialchars( $decoded, ENT_XML1 | ENT_COMPAT, 'UTF-8' );
 	}
 }
