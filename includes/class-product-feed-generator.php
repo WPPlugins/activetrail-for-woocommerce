@@ -337,20 +337,47 @@ class ActiveTrail_Product_Feed_Generator {
 	}
 
 	/**
-	 * Ensure a URL is absolute. Some hosts/migrations store relative paths.
-	 * Prepends home_url() if the URL does not start with http:// or https://.
+	 * Ensure a URL is absolute and that its path segments are percent-encoded.
+	 * Handles relative paths and non-ASCII characters (e.g. Hebrew filenames).
 	 *
-	 * @param string $url Raw URL (may be relative or absolute).
-	 * @return string Always an absolute URL.
+	 * @param string $url Raw URL (may be relative or absolute, encoded or not).
+	 * @return string Always an absolute, properly encoded URL.
 	 */
 	private function make_absolute_url( $url ) {
 		if ( empty( $url ) ) {
 			return '';
 		}
-		if ( strpos( $url, 'http://' ) === 0 || strpos( $url, 'https://' ) === 0 ) {
+		if ( strpos( $url, 'http://' ) !== 0 && strpos( $url, 'https://' ) !== 0 ) {
+			$url = set_url_scheme( home_url( '/' . ltrim( $url, '/' ) ) );
+		}
+		return $this->encode_url_path( $url );
+	}
+
+	/**
+	 * Percent-encode non-ASCII characters in URL path segments, preserving slashes.
+	 * Decodes each segment before re-encoding to avoid double-encoding already-encoded URLs.
+	 *
+	 * @param string $url Absolute URL.
+	 * @return string URL with encoded path segments.
+	 */
+	private function encode_url_path( $url ) {
+		$parts = parse_url( $url );
+		if ( empty( $parts ) || empty( $parts['path'] ) ) {
 			return $url;
 		}
-		return set_url_scheme( home_url( '/' . ltrim( $url, '/' ) ) );
+		$encoded_path = implode( '/', array_map(
+			function( $segment ) {
+				return rawurlencode( rawurldecode( $segment ) );
+			},
+			explode( '/', $parts['path'] )
+		) );
+		$result  = ( isset( $parts['scheme'] ) ? $parts['scheme'] . '://' : '' );
+		$result .= ( isset( $parts['host'] )   ? $parts['host']           : '' );
+		$result .= ( isset( $parts['port'] )   ? ':' . $parts['port']     : '' );
+		$result .= $encoded_path;
+		$result .= ( isset( $parts['query'] )    ? '?' . $parts['query']    : '' );
+		$result .= ( isset( $parts['fragment'] ) ? '#' . $parts['fragment'] : '' );
+		return $result;
 	}
 
 	/**
