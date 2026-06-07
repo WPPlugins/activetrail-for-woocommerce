@@ -1839,7 +1839,7 @@ class ActiveTrail_API_Client {
 		$args = array(
 			'method'          => $method,
 			'headers'         => $headers,
-			'timeout'         => 20, // Increased overall timeout
+			'timeout'         => 40, // Increased overall timeout
 			'connect_timeout' => 10, // Specific connect timeout
 			'sslverify'       => true,
 		);

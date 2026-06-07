@@ -6,7 +6,7 @@ Tags: activetrail ,ActiveTrail, ActiveTrail for WooCommerce, ActiveTrail WooComm
 Requires at least: 6.0
 Tested up to: 6.9
 Requires PHP: 7.4
-Stable tag: 1.2.3
+Stable tag: 1.2.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -163,6 +163,10 @@ Relevant policies:
 
 == Changelog ==
 
+
+= 1.2.4 =
+* Improvement: Increased API request timeout to 40 seconds to reduce historical sync failures ("cURL error 28: Operation timed out") on stores with larger contact lists
+* Compatibility: Declared High-Performance Order Storage (HPOS) compatibility so the plugin no longer appears as incompatible under WooCommerce > Settings > Advanced > Features
 
 = 1.2.3 =
 * Fix: Product feed XML no longer breaks when product content contains invalid control characters (e.g. content pasted from Word or Excel)
