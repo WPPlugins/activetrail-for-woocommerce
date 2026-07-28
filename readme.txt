@@ -6,7 +6,7 @@ Tags: activetrail ,ActiveTrail, ActiveTrail for WooCommerce, ActiveTrail WooComm
 Requires at least: 6.0
 Tested up to: 6.9
 Requires PHP: 7.4
-Stable tag: 1.2.4
+Stable tag: 1.2.5
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -163,6 +163,10 @@ Relevant policies:
 
 == Changelog ==
 
+
+= 1.2.5 =
+* Fix: Resolved a fatal error ("TypeError: Unsupported operand types: int * string") when adding a variable product (or a product with an empty price) to the cart on PHP 8+. Prices are now safely cast before calculation, so add-to-cart tracking works across all PHP versions.
+* Fix: Hardened purchase event tracking against a division-by-zero fatal on order items with a zero quantity.
 
 = 1.2.4 =
 * Improvement: Increased API request timeout to 40 seconds to reduce historical sync failures ("cURL error 28: Operation timed out") on stores with larger contact lists

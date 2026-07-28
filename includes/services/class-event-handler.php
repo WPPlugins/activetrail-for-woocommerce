@@ -185,20 +185,28 @@ class ActiveTrail_Event_Handler {
 			return;
 		}
 
+		// Cast before arithmetic. WC_Product::get_price() returns a string and can be
+		// empty/non-numeric (e.g. a variable product with a price range), which triggers
+		// "TypeError: Unsupported operand types: int * string" on PHP 8+. Casting keeps
+		// this correct on both PHP 7 and PHP 8.
+		$price      = (float) $product->get_price();
+		$quantity   = (int) $quantity;
+		$line_total = $price * $quantity;
+
 		$this->track_event(
 			'add_to_cart',
 			array(
 				'product_id'       => $product_id,
 				'variation_id'     => $variation_id,
 				'product_name'     => $product->get_name(),
-				'product_price'    => $product->get_price(),
+				'product_price'    => $price,
 				'quantity'         => $quantity,
-				'line_total'       => $product->get_price() * $quantity,
+				'line_total'       => $line_total,
 				'product_category' => $this->get_product_categories( $product ),
 				'product_sku'      => $product->get_sku(),
 				'cart_total'       => WC()->cart ? WC()->cart->get_total( 'edit' ) : 0,
 			),
-			$product->get_price() * $quantity
+			$line_total
 		);
 	}
 
@@ -328,12 +336,14 @@ class ActiveTrail_Event_Handler {
 		foreach ( $order->get_items() as $item ) {
 			$product = $item->get_product();
 			if ( $product ) {
+				$item_quantity = (int) $item->get_quantity();
+				$item_total    = (float) $item->get_total();
 				$order_items[] = array(
 					'product_id'   => $product->get_id(),
 					'product_name' => $product->get_name(),
-					'quantity'     => $item->get_quantity(),
-					'price'        => $item->get_total() / $item->get_quantity(),
-					'line_total'   => $item->get_total(),
+					'quantity'     => $item_quantity,
+					'price'        => $item_quantity > 0 ? ( $item_total / $item_quantity ) : 0,
+					'line_total'   => $item_total,
 					'category'     => $this->get_product_categories( $product ),
 				);
 			}
