@@ -56,6 +56,19 @@ class ActiveTrail_Historical_Sync_Handler
     private $contact_chunk_size = 250;
 
     /**
+     * How many source records (users / orders) to pull from the database per batch.
+     * Keeps peak memory bounded regardless of store size - never load the full set.
+     *
+     * 500 is deliberately half of what the pre-paging code sliced per batch (1000),
+     * so throughput stays in the same order of magnitude while halving peak memory.
+     * Tune with the activetrail_historical_contact_page_size filter: 1000 matches the
+     * old batch size exactly, 200 suits memory-constrained shared hosting.
+     *
+     * @var int
+     */
+    private $contact_page_size = 500;
+
+    /**
      * Master list of marketing meta keys from various email marketing plugins
      * Used to detect historical opt-in consent from other plugins
      *
@@ -261,31 +274,82 @@ class ActiveTrail_Historical_Sync_Handler
     }
 
     /**
-     * Generate all historical contacts once (without limit/offset)
-     * Uses email-based map to prevent duplicates
+     * Normalize a user supplied date to a full MySQL datetime.
+     *
+     * The date pickers submit Y-m-d. Downstream we compare these values against
+     * user_registered / order dates as strings, so both ends must be full
+     * datetimes or a record created on the final day would fall outside the range.
+     *
+     * @param string $value  Date string (Y-m-d or Y-m-d H:i:s).
+     * @param bool   $is_end True to snap to the end of the day.
+     * @return string Y-m-d H:i:s
+     */
+    private function normalize_range_date($value, $is_end = false)
+    {
+        $value = trim((string) $value);
+
+        if ('' === $value) {
+            return $is_end ? current_time('mysql') : gmdate('Y-m-d H:i:s', strtotime('-1 year'));
+        }
+
+        // Already a full datetime - leave as is.
+        if (preg_match('/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/', $value)) {
+            return str_replace('T', ' ', substr($value, 0, 19));
+        }
+
+        // Date only - snap to start or end of that day.
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $value)) {
+            return $value . ($is_end ? ' 23:59:59' : ' 00:00:00');
+        }
+
+        $timestamp = strtotime($value);
+        if (false === $timestamp) {
+            return $is_end ? current_time('mysql') : gmdate('Y-m-d H:i:s', strtotime('-1 year'));
+        }
+
+        return gmdate('Y-m-d H:i:s', $timestamp);
+    }
+
+    /**
+     * Build the list of WooCommerce order statuses to sync, from settings.
+     *
+     * Shared by the counting, paging and syncing paths so they can never drift apart.
+     *
+     * @return array Status keys in 'wc-' prefixed form.
+     */
+    private function get_order_status_list()
+    {
+        $settings = ActiveTrail_Settings::get_all();
+        $enabled_statuses = isset($settings['order_statuses']) ? $settings['order_statuses'] : array();
+
+        // Backward compatibility: if empty array, use all statuses.
+        if (empty($enabled_statuses)) {
+            return array_keys(wc_get_order_statuses());
+        }
+
+        $all_statuses = wc_get_order_statuses();
+        $status_list = array();
+        foreach ($enabled_statuses as $status) {
+            $status_key = strpos($status, 'wc-') === 0 ? $status : 'wc-' . $status;
+            if (array_key_exists($status_key, $all_statuses)) {
+                $status_list[] = $status_key;
+            }
+        }
+
+        return $status_list;
+    }
+
+    /**
+     * Count users registered in the given range.
+     *
+     * Uses a COUNT query - never loads the users themselves.
      *
      * @param string $date_from Start date.
      * @param string $date_to End date.
-     * @return array Array of unique contacts indexed by email
+     * @return int
      */
-    private function generate_all_contacts_once($date_from, $date_to)
+    private function count_users_in_range($date_from, $date_to)
     {
-        // Switch to plugin's language setting for translations.
-        $locale_switched = $this->switch_to_plugin_language();
-        
-        try {
-            $contacts_map = array(); // Use map to ensure unique emails
-            $users_processed = 0;
-            $users_added = 0;
-            $users_skipped = 0;
-            $orders_processed = 0;
-            $orders_added = 0;
-            $orders_skipped = 0;
-            $orders_duplicate_email = 0;
-
-            $this->log('Starting to generate all contacts', array('date_from' => $date_from, 'date_to' => $date_to), 'info');
-
-        // Get all users (without limit/offset).
         $user_query = new WP_User_Query(array(
             'date_query' => array(
                 array(
@@ -294,125 +358,132 @@ class ActiveTrail_Historical_Sync_Handler
                     'inclusive' => true,
                 ),
             ),
-            'number' => -1, // Get all users
-            'fields' => 'all',
+            'number' => 1,
+            'fields' => 'ID',
+            'count_total' => true,
         ));
 
-        $all_users = $user_query->get_results();
-        $this->log('Found users in date range', array('total_users' => count($all_users)), 'info');
+        return (int) $user_query->get_total();
+    }
 
-        foreach ($all_users as $user) {
-            $users_processed++;
-            $email = strtolower(trim($user->user_email));
-            if (empty($email)) {
-                $users_skipped++;
-                $this->log('Skipping user - empty email', array('user_id' => $user->ID), 'debug');
-                continue;
-            }
+    /**
+     * Count orders in the given range.
+     *
+     * Uses WooCommerce pagination metadata so only the count comes back,
+     * not the order IDs. Works on both HPOS and legacy storage.
+     *
+     * @param string $date_from Start date.
+     * @param string $date_to End date.
+     * @return int
+     */
+    private function count_orders_in_range($date_from, $date_to)
+    {
+        $status_list = $this->get_order_status_list();
 
-            $contact_data = $this->prepare_user_contact_data($user);
-            if ($contact_data) {
-                // Always generate externalId based on email (one-to-one) to ensure consistency.
-                $contact_data['externalId'] = 'WC-CONTACT-' . md5($email);
-                $contacts_map[$email] = $contact_data;
-                $users_added++;
-                $this->log('Added user contact', array('user_id' => $user->ID, 'email' => $email, 'external_id' => $contact_data['externalId']), 'debug');
-            } else {
-                $users_skipped++;
-                $this->log('Skipped user contact (no consent or filtered out)', array('user_id' => $user->ID, 'email' => $email), 'debug');
-            }
+        if (empty($status_list)) {
+            return 0;
         }
 
-        $this->log('Users processing complete', array(
-            'processed' => $users_processed,
-            'added' => $users_added,
-            'skipped' => $users_skipped
-        ), 'info');
-
-        // Get enabled statuses from settings.
-        $settings = ActiveTrail_Settings::get_all();
-        $enabled_statuses = isset($settings['order_statuses']) ? $settings['order_statuses'] : array();
-        
-        // Backward compatibility: if empty array, use all statuses.
-        if (empty($enabled_statuses)) {
-            $status_list = array_keys(wc_get_order_statuses());
-        } else {
-            // Map enabled statuses to WooCommerce format (add 'wc-' prefix if needed).
-            $status_list = array();
-            foreach ($enabled_statuses as $status) {
-                $status_key = strpos($status, 'wc-') === 0 ? $status : 'wc-' . $status;
-                if (array_key_exists($status_key, wc_get_order_statuses())) {
-                    $status_list[] = $status_key;
-                }
-            }
-        }
-        
-        // Get all orders (without limit/offset).
-        $order_args = array(
+        $result = wc_get_orders(array(
             'status' => $status_list,
             'date_created' => $date_from . '...' . $date_to,
-            'limit' => -1, // Get all orders
-            'return' => 'objects',
-        );
+            'limit' => 1,
+            'return' => 'ids',
+            'paginate' => true,
+        ));
 
-        $orders = wc_get_orders($order_args);
-        $this->log('Found orders in date range', array('total_orders' => count($orders)), 'info');
-
-        foreach ($orders as $order) {
-            $orders_processed++;
-            $order_with_billing = $this->resolve_order_with_billing_details($order);
-            if (!$order_with_billing) {
-                $orders_skipped++;
-                continue;
-            }
-
-            $email = strtolower(trim($order_with_billing->get_billing_email()));
-            if (empty($email)) {
-                $orders_skipped++;
-                $this->log('Skipping order - empty email', array('order_id' => $order_with_billing->get_id()), 'debug');
-                continue;
-            }
-
-            // Skip if we already have this email from users (users take priority).
-            if (isset($contacts_map[$email])) {
-                $orders_duplicate_email++;
-                $this->log('Skipping order contact - email already exists from user', array('order_id' => $order->get_id(), 'email' => $email), 'debug');
-                continue;
-            }
-
-            $contact_data = $this->prepare_order_contact_data($order_with_billing);
-            if ($contact_data) {
-                // Always generate externalId based on email (one-to-one) to ensure consistency.
-                $contact_data['externalId'] = 'WC-CONTACT-' . md5($email);
-                $contacts_map[$email] = $contact_data;
-                $orders_added++;
-                $this->log('Added order contact', array('order_id' => $order->get_id(), 'email' => $email, 'external_id' => $contact_data['externalId']), 'debug');
-            } else {
-                $orders_skipped++;
-                $this->log('Skipped order contact (no consent or filtered out)', array('order_id' => $order->get_id(), 'email' => $email), 'debug');
-            }
+        if (is_object($result) && isset($result->total)) {
+            return (int) $result->total;
         }
 
-        $this->log('Orders processing complete', array(
-            'processed' => $orders_processed,
-            'added' => $orders_added,
-            'skipped' => $orders_skipped,
-            'duplicate_email' => $orders_duplicate_email
-        ), 'info');
+        // Very old WooCommerce without 'paginate' support - fall back to counting IDs.
+        $order_ids = wc_get_orders(array(
+            'status' => $status_list,
+            'date_created' => $date_from . '...' . $date_to,
+            'limit' => -1,
+            'return' => 'ids',
+        ));
 
-        $total_contacts = count($contacts_map);
-        $this->log('All contacts generation complete', array(
-            'total_contacts' => $total_contacts,
-            'users_added' => $users_added,
-            'orders_added' => $orders_added,
-            'users_skipped' => $users_skipped,
-            'orders_skipped' => $orders_skipped
-        ), 'info');
+        return is_array($order_ids) ? count($order_ids) : 0;
+    }
 
-            // Convert map to indexed array (maintain order).
-            return array_values($contacts_map);
+    /**
+     * Check whether an email belongs to a user registered inside the sync range.
+     *
+     * Reproduces the old "users take priority over orders" de-duplication without
+     * needing the full contact list in memory: if the email belongs to a user that
+     * the users pass already sent, the order-derived copy is skipped.
+     *
+     * @param string $email Email address.
+     * @param string $date_from Start date.
+     * @param string $date_to End date.
+     * @return bool
+     */
+    private function email_belongs_to_user_in_range($email, $date_from, $date_to)
+    {
+        $user = get_user_by('email', $email);
+
+        if (!$user || empty($user->user_registered)) {
+            return false;
+        }
+
+        return ($user->user_registered >= $date_from && $user->user_registered <= $date_to);
+    }
+
+    /**
+     * Fetch one page of contacts derived from registered users.
+     *
+     * @param string $date_from Start date.
+     * @param string $date_to End date.
+     * @param int    $limit Page size.
+     * @param int    $offset Offset into the user list.
+     * @return array{contacts: array, scanned: int} Contacts kept, and how many users were read.
+     */
+    private function get_user_contacts_page($date_from, $date_to, $limit, $offset)
+    {
+        $locale_switched = $this->switch_to_plugin_language();
+
+        try {
+            $user_query = new WP_User_Query(array(
+                'date_query' => array(
+                    array(
+                        'after' => $date_from,
+                        'before' => $date_to,
+                        'inclusive' => true,
+                    ),
+                ),
+                'number' => $limit,
+                'offset' => $offset,
+                'orderby' => 'ID',
+                'order' => 'ASC',
+                'count_total' => false,
+                'fields' => 'all',
+            ));
+
+            $users = $user_query->get_results();
+            $contacts = array();
+
+            foreach ($users as $user) {
+                $email = strtolower(trim($user->user_email));
+                if (empty($email)) {
+                    continue;
+                }
+
+                $contact_data = $this->prepare_user_contact_data($user);
+                if (!$contact_data) {
+                    continue;
+                }
+
+                // Always generate externalId based on email (one-to-one) to ensure consistency.
+                $contact_data['externalId'] = 'WC-CONTACT-' . md5($email);
+                $contacts[] = $contact_data;
+            }
+
+            return array(
+                'contacts' => $contacts,
+                'scanned' => count($users),
+            );
         } finally {
-            // Restore original locale.
             if ($locale_switched) {
                 $this->restore_plugin_language();
             }
@@ -420,8 +491,128 @@ class ActiveTrail_Historical_Sync_Handler
     }
 
     /**
-     * Get historical contacts from the last year
-     * Uses transient to cache all contacts and provides stable pagination
+     * Fetch one page of contacts derived from order billing details.
+     *
+     * Orders are read one at a time by ID so only a single WC_Order object is
+     * held in memory at any moment.
+     *
+     * @param string $date_from Start date.
+     * @param string $date_to End date.
+     * @param int    $limit Page size.
+     * @param int    $offset Offset into the order list.
+     * @return array{contacts: array, scanned: int} Contacts kept, and how many orders were read.
+     */
+    private function get_order_contacts_page($date_from, $date_to, $limit, $offset)
+    {
+        $locale_switched = $this->switch_to_plugin_language();
+
+        try {
+            $status_list = $this->get_order_status_list();
+
+            if (empty($status_list)) {
+                return array('contacts' => array(), 'scanned' => 0);
+            }
+
+            $order_ids = wc_get_orders(array(
+                'status' => $status_list,
+                'date_created' => $date_from . '...' . $date_to,
+                'limit' => $limit,
+                'offset' => $offset,
+                'orderby' => 'ID',
+                'order' => 'ASC',
+                'return' => 'ids',
+            ));
+
+            if (!is_array($order_ids)) {
+                $order_ids = array();
+            }
+
+            $contacts = array();
+            $seen_in_page = array();
+
+            foreach ($order_ids as $order_id) {
+                $order = wc_get_order($order_id);
+                if (!$order) {
+                    continue;
+                }
+
+                $order_with_billing = $this->resolve_order_with_billing_details($order);
+                if (!$order_with_billing) {
+                    continue;
+                }
+
+                $email = strtolower(trim($order_with_billing->get_billing_email()));
+                if (empty($email) || isset($seen_in_page[$email])) {
+                    continue;
+                }
+
+                // Users take priority: skip if the users pass already covered this email.
+                if ($this->email_belongs_to_user_in_range($email, $date_from, $date_to)) {
+                    continue;
+                }
+
+                $contact_data = $this->prepare_order_contact_data($order_with_billing);
+                if (!$contact_data) {
+                    continue;
+                }
+
+                // Always generate externalId based on email (one-to-one) to ensure consistency.
+                $contact_data['externalId'] = 'WC-CONTACT-' . md5($email);
+                $contacts[] = $contact_data;
+                $seen_in_page[$email] = true;
+            }
+
+            return array(
+                'contacts' => $contacts,
+                'scanned' => count($order_ids),
+            );
+        } finally {
+            if ($locale_switched) {
+                $this->restore_plugin_language();
+            }
+        }
+    }
+
+    /**
+     * How many source records to read per batch.
+     *
+     * Filterable so a store with plenty of memory can trade a larger page for fewer
+     * batches (each batch is one cron run, 10s apart). Clamped to the ActiveTrail
+     * batch-import ceiling of 1000 contacts per API request.
+     *
+     * @return int
+     */
+    private function get_contact_page_size()
+    {
+        $size = (int) apply_filters('activetrail_historical_contact_page_size', $this->contact_page_size);
+
+        return max(1, min(1000, $size));
+    }
+
+    /**
+     * Fetch one page of contacts from the given source.
+     *
+     * @param string $source 'users' or 'orders'.
+     * @param string $date_from Start date.
+     * @param string $date_to End date.
+     * @param int    $limit Page size.
+     * @param int    $offset Offset into that source.
+     * @return array{contacts: array, scanned: int}
+     */
+    private function get_contacts_page($source, $date_from, $date_to, $limit, $offset)
+    {
+        if ('orders' === $source) {
+            return $this->get_order_contacts_page($date_from, $date_to, $limit, $offset);
+        }
+
+        return $this->get_user_contacts_page($date_from, $date_to, $limit, $offset);
+    }
+
+    /**
+     * Get a slice of historical contacts (users first, then order billing contacts).
+     *
+     * Walks the paged sources instead of materialising the whole list, so peak
+     * memory stays flat no matter how large the store is.
      *
      * @param string $date_from Start date (default: 1 year ago).
      * @param string $date_to End date (default: now).
@@ -431,36 +622,53 @@ class ActiveTrail_Historical_Sync_Handler
      */
     public function get_historical_contacts($date_from = null, $date_to = null, $limit = 100, $offset = 0)
     {
-        // Note: Language switching is handled in generate_all_contacts_once().
-        // Default to last year if no date specified.
-        if (!$date_from) {
-            $date_from = gmdate('Y-m-d H:i:s', strtotime('-1 year'));
-        }
-        if (!$date_to) {
-            $date_to = current_time('mysql');
-        }
+        $date_from = $this->normalize_range_date($date_from, false);
+        $date_to = $this->normalize_range_date($date_to, true);
 
-        // Create unique transient key based on date range.
-        $transient_key = 'activetrail_historical_contacts_' . md5($date_from . '_' . $date_to);
+        $limit = max(0, (int) $limit);
+        $offset = max(0, (int) $offset);
 
-        // Try to get from transient.
-        $all_contacts = get_transient($transient_key);
-
-        if (false === $all_contacts) {
-            // Generate all contacts once.
-            $this->log('Generating all historical contacts (not in cache)', array('date_from' => $date_from, 'date_to' => $date_to), 'info');
-            $all_contacts = $this->generate_all_contacts_once($date_from, $date_to);
-
-            // Store in transient for 12 hours.
-            set_transient($transient_key, $all_contacts, 12 * HOUR_IN_SECONDS);
-
-            $this->log('Generated and cached historical contacts', array('count' => count($all_contacts)), 'info');
-        } else {
-            $this->log('Using cached historical contacts', array('count' => count($all_contacts)), 'debug');
+        if (0 === $limit) {
+            return array();
         }
 
-        // Use array_slice for stable pagination.
-        return array_slice($all_contacts, $offset, $limit);
+        $collected = array();
+        $skipped = 0;
+        $page_size = $this->get_contact_page_size();
+
+        foreach (array('users', 'orders') as $source) {
+            $source_offset = 0;
+
+            while (count($collected) < $limit) {
+                $page = $this->get_contacts_page($source, $date_from, $date_to, $page_size, $source_offset);
+
+                if (empty($page['scanned'])) {
+                    break;
+                }
+
+                $source_offset += (int) $page['scanned'];
+
+                foreach ($page['contacts'] as $contact_data) {
+                    if ($skipped < $offset) {
+                        $skipped++;
+                        continue;
+                    }
+
+                    $collected[] = $contact_data;
+
+                    if (count($collected) >= $limit) {
+                        break;
+                    }
+                }
+
+                // Short page means this source is exhausted.
+                if ((int) $page['scanned'] < $page_size) {
+                    break;
+                }
+            }
+        }
+
+        return $collected;
     }
 
     /**
@@ -478,42 +686,29 @@ class ActiveTrail_Historical_Sync_Handler
         $locale_switched = $this->switch_to_plugin_language();
         
         try {
-            if (!$date_from) {
-                $date_from = gmdate('Y-m-d H:i:s', strtotime('-1 year'));
-            }
-            if (!$date_to) {
-                $date_to = current_time('mysql');
+            $date_from = $this->normalize_range_date($date_from, false);
+            $date_to = $this->normalize_range_date($date_to, true);
+
+            $status_list = $this->get_order_status_list();
+
+            if (empty($status_list)) {
+                return array();
             }
 
-            // Get enabled statuses from settings.
-            $settings = ActiveTrail_Settings::get_all();
-            $enabled_statuses = isset($settings['order_statuses']) ? $settings['order_statuses'] : array();
-            
-            // Backward compatibility: if empty array, use all statuses.
-            if (empty($enabled_statuses)) {
-                $status_list = array_keys(wc_get_order_statuses());
-            } else {
-                // Map enabled statuses to WooCommerce format (add 'wc-' prefix if needed).
-                $status_list = array();
-                foreach ($enabled_statuses as $status) {
-                    $status_key = strpos($status, 'wc-') === 0 ? $status : 'wc-' . $status;
-                    if (array_key_exists($status_key, wc_get_order_statuses())) {
-                        $status_list[] = $status_key;
-                    }
-                }
-            }
-            
             $order_args = array(
                 'status' => $status_list,
                 'date_created' => $date_from . '...' . $date_to,
                 'limit' => $limit,
                 'offset' => $offset,
+                // Stable ordering so offset-based paging cannot skip or repeat orders.
+                'orderby' => 'ID',
+                'order' => 'ASC',
                 'return' => 'objects',
             );
 
             $orders = wc_get_orders($order_args);
 
-            return $orders;
+            return is_array($orders) ? $orders : array();
         } finally {
             // Restore original locale.
             if ($locale_switched) {
@@ -523,7 +718,17 @@ class ActiveTrail_Historical_Sync_Handler
     }
 
     /**
-     * Get total count of historical contacts
+     * Get the upper bound of historical contacts in a date range.
+     *
+     * This is users-in-range plus orders-in-range, using COUNT queries only - it
+     * never loads the records themselves. It is an upper bound rather than an exact
+     * figure because consent filtering and email de-duplication can only be resolved
+     * while actually walking the records; the sync corrects the total to the real
+     * number once the contacts phase completes.
+     *
+     * Replaces the previous implementation, which queried wp_posts for
+     * post_type = 'shop_order' directly and therefore returned 0 on stores using
+     * WooCommerce High-Performance Order Storage.
      *
      * @param string $date_from Start date.
      * @param string $date_to End date.
@@ -531,75 +736,20 @@ class ActiveTrail_Historical_Sync_Handler
      */
     public function get_historical_contacts_count($date_from = null, $date_to = null)
     {
-        global $wpdb;
+        $date_from = $this->normalize_range_date($date_from, false);
+        $date_to = $this->normalize_range_date($date_to, true);
 
-        if (!$date_from) {
-            $date_from = gmdate('Y-m-d H:i:s', strtotime('-1 year'));
-        }
-        if (!$date_to) {
-            $date_to = current_time('mysql');
-        }
+        $user_count = $this->count_users_in_range($date_from, $date_to);
+        $order_count = $this->count_orders_in_range($date_from, $date_to);
 
-        // Count unique emails from users.
-        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Direct query needed for historical sync
-        $user_count = $wpdb->get_var($wpdb->prepare(
-            "SELECT COUNT(DISTINCT user_email) 
-             FROM {$wpdb->users} 
-             WHERE user_registered >= %s AND user_registered <= %s",
-            $date_from,
-            $date_to
-        ));
+        $this->log('get_historical_contacts_count result', array(
+            'date_from' => $date_from,
+            'date_to' => $date_to,
+            'users' => $user_count,
+            'orders' => $order_count
+        ), 'debug');
 
-        // Count unique emails from orders.
-        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.SlowDBQuery.slow_db_query_meta_key,WordPress.DB.SlowDBQuery.slow_db_query_meta_value -- Direct query needed for historical sync, meta queries are necessary
-        $order_count = $wpdb->get_var($wpdb->prepare(
-            "SELECT COUNT(DISTINCT pm.meta_value) 
-             FROM {$wpdb->posts} p
-             INNER JOIN {$wpdb->postmeta} pm ON p.ID = pm.post_id
-             WHERE p.post_type = 'shop_order'
-             AND p.post_date >= %s AND p.post_date <= %s
-             AND pm.meta_key = '_billing_email'
-             AND pm.meta_value != ''",
-            $date_from,
-            $date_to
-        ));
-
-        // Get all unique emails to avoid double counting.
-        $all_emails = array();
-
-        // Get user emails.
-        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Direct query needed for historical sync
-        $user_emails = $wpdb->get_col($wpdb->prepare(
-            "SELECT DISTINCT user_email 
-             FROM {$wpdb->users} 
-             WHERE user_registered >= %s AND user_registered <= %s",
-            $date_from,
-            $date_to
-        ));
-
-        foreach ($user_emails as $email) {
-            $all_emails[strtolower(trim($email))] = true;
-        }
-
-        // Get order emails.
-        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.SlowDBQuery.slow_db_query_meta_key,WordPress.DB.SlowDBQuery.slow_db_query_meta_value -- Direct query needed for historical sync, meta queries are necessary
-        $order_emails = $wpdb->get_col($wpdb->prepare(
-            "SELECT DISTINCT pm.meta_value 
-             FROM {$wpdb->posts} p
-             INNER JOIN {$wpdb->postmeta} pm ON p.ID = pm.post_id
-             WHERE p.post_type = 'shop_order'
-             AND p.post_date >= %s AND p.post_date <= %s
-             AND pm.meta_key = '_billing_email'
-             AND pm.meta_value != ''",
-            $date_from,
-            $date_to
-        ));
-
-        foreach ($order_emails as $email) {
-            $all_emails[strtolower(trim($email))] = true;
-        }
-
-        return count($all_emails);
+        return $user_count + $order_count;
     }
 
     /**
@@ -611,41 +761,12 @@ class ActiveTrail_Historical_Sync_Handler
      */
     public function get_historical_orders_count($date_from = null, $date_to = null)
     {
-        if (!$date_from) {
-            $date_from = gmdate('Y-m-d H:i:s', strtotime('-1 year'));
-        }
-        if (!$date_to) {
-            $date_to = current_time('mysql');
-        }
+        $date_from = $this->normalize_range_date($date_from, false);
+        $date_to = $this->normalize_range_date($date_to, true);
 
-        // Get enabled statuses from settings.
-        $settings = ActiveTrail_Settings::get_all();
-        $enabled_statuses = isset($settings['order_statuses']) ? $settings['order_statuses'] : array();
-        
-        // Backward compatibility: if empty array, use all statuses.
-        if (empty($enabled_statuses)) {
-            $status_list = array_keys(wc_get_order_statuses());
-        } else {
-            // Map enabled statuses to WooCommerce format (add 'wc-' prefix if needed).
-            $status_list = array();
-            foreach ($enabled_statuses as $status) {
-                $status_key = strpos($status, 'wc-') === 0 ? $status : 'wc-' . $status;
-                if (array_key_exists($status_key, wc_get_order_statuses())) {
-                    $status_list[] = $status_key;
-                }
-            }
-        }
-        
-        // Use wc_get_orders() to get count (works with both HPOS and legacy post-based orders).
-        $order_args = array(
-            'status' => $status_list,
-            'date_created' => $date_from . '...' . $date_to,
-            'limit' => -1, // Get all to count
-            'return' => 'ids', // Just get IDs for performance
-        );
-
-        $order_ids = wc_get_orders($order_args);
-        $count = count($order_ids);
+        // Counted via WooCommerce pagination metadata - the order IDs are never
+        // pulled into memory. Works on both HPOS and legacy post-based storage.
+        $count = $this->count_orders_in_range($date_from, $date_to);
 
         $this->log('get_historical_orders_count result', array(
             'date_from' => $date_from,
@@ -1192,10 +1313,10 @@ class ActiveTrail_Historical_Sync_Handler
             'sync_orders' => true,
         ));
 
-        // Clear transient for contacts when starting new sync (to ensure fresh data).
-        $transient_key = 'activetrail_historical_contacts_' . md5($options['date_from'] . '_' . $options['date_to']);
-        delete_transient($transient_key);
-        $this->log('Cleared contacts transient for new sync', array('transient_key' => $transient_key), 'debug');
+        // Normalize the range once, here, so every downstream query and every
+        // string date comparison works against the same full datetimes.
+        $options['date_from'] = $this->normalize_range_date($options['date_from'], false);
+        $options['date_to'] = $this->normalize_range_date($options['date_to'], true);
 
         // Check if sync is already running.
         $sync_status = get_option('activetrail_historical_sync_status', array());
@@ -1218,21 +1339,23 @@ class ActiveTrail_Historical_Sync_Handler
         $total_orders = 0;
         $total_items = 0;
 
+        // Counts only - COUNT queries, no records loaded. Previously this method
+        // built the entire contact list (every user and every order as objects)
+        // before replying, which exhausted PHP's memory/time limit on large stores
+        // and killed the request, surfacing in the browser as "Network error:".
+        $orders_in_range = $this->count_orders_in_range($options['date_from'], $options['date_to']);
+
         if ($options['sync_contacts']) {
-            // Generate all contacts once to get accurate count (accounts for consent filtering).
-            // This also populates the transient for later use.
-            $all_contacts = $this->generate_all_contacts_once($options['date_from'], $options['date_to']);
-            $total_contacts = count($all_contacts);
+            $total_contacts = $this->count_users_in_range($options['date_from'], $options['date_to']) + $orders_in_range;
 
-            // Store in transient for later use in get_historical_contacts().
-            $transient_key = 'activetrail_historical_contacts_' . md5($options['date_from'] . '_' . $options['date_to']);
-            set_transient($transient_key, $all_contacts, 12 * HOUR_IN_SECONDS);
-
-            $this->log("Total contacts to sync: {$total_contacts} (after consent filtering)", array(), 'info');
+            // Upper bound: consent filtering and email de-duplication happen while
+            // walking the records, so the real figure can only be lower. The contacts
+            // phase replaces this with the actual count when it finishes.
+            $this->log("Estimated contacts to sync: {$total_contacts} (upper bound, before consent filtering)", array(), 'info');
         }
 
         if ($options['sync_orders']) {
-            $total_orders = $this->get_historical_orders_count($options['date_from'], $options['date_to']);
+            $total_orders = $orders_in_range;
             $this->log("Total orders to sync: {$total_orders}", array(), 'debug');
         }
 
@@ -1314,6 +1437,11 @@ class ActiveTrail_Historical_Sync_Handler
             'successful_syncs' => 0,
             'failed_syncs' => 0,
             'current_batch' => 0,
+            // Cursor for the paged contact walk: which source we are reading and how
+            // far into it we are. Lets each batch resume without re-reading the rest.
+            'contacts_source' => 'users',
+            'contacts_source_offset' => 0,
+            'total_contacts_is_estimate' => true,
             'options' => $options,
             'errors' => array(),
             'failed_contacts_list' => array() // Store individual failed contacts for CSV export
@@ -1379,24 +1507,52 @@ class ActiveTrail_Historical_Sync_Handler
             $options = $sync_status['options'];
             $sync_phase = isset($sync_status['sync_phase']) ? $sync_status['sync_phase'] : 'contacts';
 
+            // Skip past any phase whose work is switched off. Without this a run with
+            // sync_contacts disabled would sit in the contacts phase forever, because
+            // the phase only advances from inside the (skipped) contacts block.
+            if ('contacts' === $sync_phase && empty($options['sync_contacts'])) {
+                $sync_phase = !empty($options['sync_orders']) ? 'orders' : 'completed';
+                $sync_status['sync_phase'] = $sync_phase;
+            }
+            if ('orders' === $sync_phase && empty($options['sync_orders'])) {
+                $sync_phase = 'completed';
+                $sync_status['sync_phase'] = $sync_phase;
+            }
+
             $batch_successful = 0;
             $batch_failed = 0;
             $batch_errors = array();
 
         // PHASE 1: Process contacts.
         if ($sync_phase === 'contacts' && !empty($options['sync_contacts'])) {
-            // Use batch size of 1000 for contacts (API limit).
-            $contacts_batch_size = 1000;
-            $contacts_offset = $sync_status['processed_contacts'] ?? 0;
+            // Read one page from the current source (users first, then order billing
+            // contacts). Only this page is ever held in memory.
+            $contacts_source = isset($sync_status['contacts_source']) ? $sync_status['contacts_source'] : 'users';
+            $contacts_offset = isset($sync_status['contacts_source_offset']) ? (int) $sync_status['contacts_source_offset'] : 0;
+            $contacts_page_size = $this->get_contact_page_size();
 
-            $contacts = $this->get_historical_contacts(
+            $page = $this->get_contacts_page(
+                $contacts_source,
                 $options['date_from'],
                 $options['date_to'],
-                $contacts_batch_size,
+                $contacts_page_size,
                 $contacts_offset
             );
 
-            $this->log('Processing contacts batch', array('count' => count($contacts), 'offset' => $contacts_offset), 'debug');
+            $contacts = $page['contacts'];
+            $scanned = (int) $page['scanned'];
+            $source_exhausted = ($scanned < $contacts_page_size);
+
+            // Advance the cursor by records read, not contacts kept - records filtered
+            // out for missing consent must not be re-read on the next batch.
+            $sync_status['contacts_source_offset'] = $contacts_offset + $scanned;
+
+            $this->log('Processing contacts batch', array(
+                'source' => $contacts_source,
+                'scanned' => $scanned,
+                'kept' => count($contacts),
+                'offset' => $contacts_offset
+            ), 'debug');
 
             if (!empty($contacts)) {
                 // Get group ID for batch import.
@@ -1630,26 +1786,36 @@ class ActiveTrail_Historical_Sync_Handler
                 $sync_status['processed_contacts'] += count($contacts);
             }
 
-            // Check if we've finished the contacts phase.
-            if (empty($contacts) || ($sync_status['processed_contacts'] >= $sync_status['total_contacts'])) {
+            // Source exhausted: move to the next source, or finish the phase.
+            // Driven by the cursor, not by the estimated total - the estimate is an
+            // upper bound and would otherwise cut the phase short.
+            if ($source_exhausted && 'users' === $contacts_source) {
+                $sync_status['contacts_source'] = 'orders';
+                $sync_status['contacts_source_offset'] = 0;
+                $this->log('Users contact source exhausted, switching to order contacts', array(
+                    'processed_contacts' => $sync_status['processed_contacts']
+                ), 'info');
+            } elseif ($source_exhausted) {
+                // Both sources done - the running tally is now the real total.
+                $sync_status['total_contacts'] = $sync_status['processed_contacts'];
+                $sync_status['total_contacts_is_estimate'] = false;
+
                 $this->log('Contacts phase completed, moving to orders phase', array(
                     'processed_contacts' => $sync_status['processed_contacts'],
                     'total_contacts' => $sync_status['total_contacts']
                 ), 'info');
-
-                // Clear contacts transient when finishing contacts phase (not needed for orders phase).
-                $transient_key = 'activetrail_historical_contacts_' . md5($options['date_from'] . '_' . $options['date_to']);
-                delete_transient($transient_key);
-                $this->log('Cleared contacts transient after contacts phase completion', array('transient_key' => $transient_key), 'debug');
 
                 // Move to orders phase if orders sync is enabled.
                 if (!empty($options['sync_orders'])) {
                     $sync_status['sync_phase'] = 'orders';
                     $sync_status['current_batch'] = 0; // Reset batch counter for orders phase
                 } else {
-                    // No orders to sync, finish sync.
-                    $this->finish_historical_sync();
-                    return;
+                    // Nothing left to do. Mark the phase finished and fall through to the
+                    // shared tail below, which records this batch's success/failure counts
+                    // and then calls finish_historical_sync(). Returning early here (as the
+                    // previous code did) discarded the final batch's counters, which is the
+                    // whole report in a "Sync Contacts Only" run.
+                    $sync_status['sync_phase'] = 'completed';
                 }
             }
         }
@@ -1665,6 +1831,11 @@ class ActiveTrail_Historical_Sync_Handler
                 $orders_batch_size,
                 $orders_offset
             );
+
+            // A short page means the order source is exhausted. Used below so the
+            // phase can end even if the total drifts (orders deleted or their status
+            // changed mid-sync), which would otherwise reschedule batches forever.
+            $orders_source_exhausted = (count($orders) < $orders_batch_size);
 
             $this->log('Processing orders batch', array('count' => count($orders), 'offset' => $orders_offset), 'debug');
 
@@ -1827,11 +1998,15 @@ class ActiveTrail_Historical_Sync_Handler
         $should_continue = false;
 
         if ( 'contacts' === $sync_status['sync_phase'] ) {
-            // Continue if there are more contacts to process.
-            $should_continue = ($sync_status['processed_contacts'] < $sync_status['total_contacts']);
+            // Still in the contacts phase means at least one source has more records.
+            // Driven by the cursor rather than the total, because total_contacts is an
+            // upper bound until the phase completes - comparing against it would end
+            // the phase early whenever consent filtering removed records.
+            $should_continue = true;
         } elseif ( 'orders' === $sync_status['sync_phase'] ) {
-            // Continue if there are more orders to process.
-            $should_continue = ($sync_status['processed_orders'] < $sync_status['total_orders']);
+            // Continue if there are more orders to process and the source still has rows.
+            $orders_exhausted = isset($orders_source_exhausted) ? $orders_source_exhausted : false;
+            $should_continue = (!$orders_exhausted && $sync_status['processed_orders'] < $sync_status['total_orders']);
         }
 
         if ($should_continue) {
@@ -2501,11 +2676,15 @@ class ActiveTrail_Historical_Sync_Handler
      */
     private function restore_plugin_language()
     {
-        // Restore WordPress locale.
-        if (function_exists('restore_current_locale')) {
+        // Restore WordPress locale. Pop a single level where possible: the paged
+        // sync reads run inside an outer switch, and restore_current_locale() would
+        // discard the whole stack and drop the outer switch too.
+        if (function_exists('restore_previous_locale')) {
+            restore_previous_locale();
+        } elseif (function_exists('restore_current_locale')) {
             restore_current_locale();
         }
-        
+
         // WPML and Polylang don't need explicit restoration as they handle it automatically.
     }
 

@@ -6,7 +6,7 @@ Tags: activetrail ,ActiveTrail, ActiveTrail for WooCommerce, ActiveTrail WooComm
 Requires at least: 6.0
 Tested up to: 6.9
 Requires PHP: 7.4
-Stable tag: 1.2.5
+Stable tag: 1.2.6
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -163,6 +163,14 @@ Relevant policies:
 
 == Changelog ==
 
+
+= 1.2.6 =
+* Fix: Historical sync no longer fails with a "Network error" on stores with a large number of customers or orders. Starting a sync previously loaded every customer and every order into memory before responding, which exhausted the PHP memory/time limit and killed the request. The sync now starts immediately and reads records in small pages in the background, so peak memory no longer grows with store size.
+* Fix: Historical sync date ranges now include records created on the final day of the selected range.
+* Fix: Contact and order totals are now counted with database COUNT queries instead of loading the records.
+* Fix: The order counting used by historical sync no longer queries the posts table directly, so it reports correctly on stores using High-Performance Order Storage (HPOS).
+* Fix: Resolved two conditions that could leave the background sync rescheduling itself indefinitely.
+* Improvement: Added the activetrail_historical_contact_page_size filter to tune how many records each background batch reads (default 500, maximum 1000).
 
 = 1.2.5 =
 * Fix: Resolved a fatal error ("TypeError: Unsupported operand types: int * string") when adding a variable product (or a product with an empty price) to the cart on PHP 8+. Prices are now safely cast before calculation, so add-to-cart tracking works across all PHP versions.
