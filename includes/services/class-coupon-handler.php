@@ -182,6 +182,11 @@ class ActiveTrail_Coupon_Handler {
 	 * Handle webhook request
 	 */
 	private function handle_webhook_request() {
+		// Security: require ActiveTrail's API key (X-AT-Auth) before creating a coupon.
+		if ( ! activetrail_wc_request_has_valid_api_key() ) {
+			activetrail_wc_reject_unauthorized_coupon_request();
+		}
+
 		// Get data from various sources.
 		$data = array();
 
@@ -256,6 +261,11 @@ class ActiveTrail_Coupon_Handler {
 	 * Handle alternative coupon creation endpoint
 	 */
 	private function handle_alternative_coupon_creation() {
+		// Security: require ActiveTrail's API key (X-AT-Auth) before creating a coupon.
+		if ( ! activetrail_wc_request_has_valid_api_key() ) {
+			activetrail_wc_reject_unauthorized_coupon_request();
+		}
+
 		// Check if it's a POST request.
         // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- External webhook endpoint, authentication handled separately
 		$request_method = isset( $_SERVER['REQUEST_METHOD'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) : '';
@@ -313,6 +323,11 @@ class ActiveTrail_Coupon_Handler {
 	 * Handle webhook-style coupon creation
 	 */
 	private function handle_webhook_coupon_creation() {
+		// Security: require ActiveTrail's API key (X-AT-Auth) before creating a coupon.
+		if ( ! activetrail_wc_request_has_valid_api_key() ) {
+			activetrail_wc_reject_unauthorized_coupon_request();
+		}
+
 		// Accept both POST and GET requests.
 		$data = array();
 
@@ -353,6 +368,11 @@ class ActiveTrail_Coupon_Handler {
 	 * Handle callback-style coupon creation
 	 */
 	private function handle_callback_coupon_creation() {
+		// Security: require ActiveTrail's API key (X-AT-Auth) before creating a coupon.
+		if ( ! activetrail_wc_request_has_valid_api_key() ) {
+			activetrail_wc_reject_unauthorized_coupon_request();
+		}
+
 		// Accept data from query parameters (easier for security systems).
         // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- External webhook endpoint, authentication handled separately
 		$data = $_GET;
@@ -381,6 +401,11 @@ class ActiveTrail_Coupon_Handler {
 	 * Handle simple webhook request
 	 */
 	private function handle_simple_webhook() {
+		// Security: require ActiveTrail's API key (X-AT-Auth) before creating a coupon.
+		if ( ! activetrail_wc_request_has_valid_api_key() ) {
+			activetrail_wc_reject_unauthorized_coupon_request();
+		}
+
 		// Get data from GET parameters (easiest for security systems).
         // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- External webhook endpoint, authentication handled separately
 		$data = $_GET;
@@ -427,6 +452,11 @@ class ActiveTrail_Coupon_Handler {
 	 * Handle internal webhook that bypasses external security
 	 */
 	private function handle_internal_webhook() {
+		// Security: require ActiveTrail's API key (X-AT-Auth) before creating a coupon.
+		if ( ! activetrail_wc_request_has_valid_api_key() ) {
+			activetrail_wc_reject_unauthorized_coupon_request();
+		}
+
 		// Get data from GET parameters.
         // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- External webhook endpoint, authentication handled separately
 		$data = $_GET;
@@ -657,6 +687,11 @@ class ActiveTrail_Coupon_Handler {
 	 * Handle proxy request
 	 */
 	private function handle_proxy_request() {
+		// Security: require ActiveTrail's API key (X-AT-Auth) before creating a coupon.
+		if ( ! activetrail_wc_request_has_valid_api_key() ) {
+			activetrail_wc_reject_unauthorized_coupon_request();
+		}
+
 		// Get data from various sources.
 		$data = array();
 
@@ -773,6 +808,11 @@ class ActiveTrail_Coupon_Handler {
 	 * Handle internal webhook request (bypasses external security)
 	 */
 	private function handle_internal_webhook_request() {
+		// Security: require ActiveTrail's API key (X-AT-Auth) before creating a coupon.
+		if ( ! activetrail_wc_request_has_valid_api_key() ) {
+			activetrail_wc_reject_unauthorized_coupon_request();
+		}
+
 		// Get data from various sources.
 		$data = array();
 
@@ -1455,9 +1495,10 @@ class ActiveTrail_Coupon_Handler {
 			return false;
 		}
 
-		// Verify token matches API key.
+		// Verify token matches API key (timing-safe, consistent with the other coupon routes).
 		$settings = ActiveTrail_Settings::get_all();
-		return $token === ( $settings['api_key'] ?? '' );
+		$api_key  = isset( $settings['api_key'] ) ? $settings['api_key'] : '';
+		return ( ! empty( $api_key ) && ! empty( $token ) && hash_equals( (string) $api_key, (string) $token ) );
 	}
 
 	/**

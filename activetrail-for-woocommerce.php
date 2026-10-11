@@ -3,7 +3,7 @@
  * Plugin Name: ActiveTrail for WooCommerce
  * Plugin URI: https://wordpress.org/plugins/activetrail-for-woocommerce/
  * Description: Integrate WooCommerce store with ActiveTrail API for marketing automation, customer sync, and dynamic coupons.
- * Version: 1.2.6
+ * Version: 1.2.7
  * Author: ActiveTrail
  * Author URI: https://www.activetrail.com
  * Text Domain: activetrail-for-woocommerce
@@ -26,7 +26,7 @@ if (!defined('ABSPATH')) {
 }
 
 // Define plugin constants.
-define('ACTIVETRAIL_WC_VERSION', '1.2.6');
+define('ACTIVETRAIL_WC_VERSION', '1.2.7');
 define('ACTIVETRAIL_WC_PLUGIN_FILE', __FILE__);
 define('ACTIVETRAIL_WC_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('ACTIVETRAIL_WC_PLUGIN_URL', plugin_dir_url(__FILE__));
@@ -81,6 +81,51 @@ function activetrail_wc_sanitize_array($data) {
         return $sanitized;
     }
     return $data;
+}
+
+/**
+ * Verify that an inbound request carries ActiveTrail's API key.
+ *
+ * Reuses the exact authentication the plugin's own authenticated coupon routes
+ * already use (the AJAX activetrail_create_coupon handler, and the REST
+ * /coupons and /secure/coupons routes): the API key is presented in the
+ * X-AT-Auth header and compared to the stored key with hash_equals().
+ *
+ * Fails closed: if no API key is stored, or no/incorrect header is presented,
+ * the request is rejected. No new authentication scheme is introduced.
+ *
+ * @return bool True if the request presents the correct API key.
+ */
+function activetrail_wc_request_has_valid_api_key() {
+    $stored_key = get_option( 'activetrail_api_key' );
+
+    // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Sanitized on next line.
+    $presented_key = isset( $_SERVER['HTTP_X_AT_AUTH'] )
+        ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_X_AT_AUTH'] ) )
+        : '';
+
+    if ( empty( $stored_key ) || empty( $presented_key ) ) {
+        return false;
+    }
+
+    return hash_equals( (string) $stored_key, (string) $presented_key );
+}
+
+/**
+ * Reject the current request as unauthorized and stop execution.
+ *
+ * Used by the coupon-creation endpoints when the API key is missing or wrong,
+ * so no coupon is ever created for an unauthenticated caller.
+ */
+function activetrail_wc_reject_unauthorized_coupon_request() {
+    status_header( 401 );
+    wp_send_json(
+        array(
+            'success' => false,
+            'error'   => 'Unauthorized',
+        ),
+        401
+    );
 }
 
 /**
@@ -319,7 +364,12 @@ function activetrail_wc_handle_coupon_request() {
     if (!isset($_GET['activetrail_coupon']) || sanitize_text_field(wp_unslash($_GET['activetrail_coupon'])) !== 'create') {
         return;
     }
-    
+
+    // Security: require ActiveTrail's API key (X-AT-Auth) before creating a coupon.
+    if ( ! activetrail_wc_request_has_valid_api_key() ) {
+        activetrail_wc_reject_unauthorized_coupon_request();
+    }
+
     // Ensure WooCommerce is fully loaded.
     if (!function_exists('wc_get_product')) {
         if (class_exists('WooCommerce')) {
@@ -703,7 +753,12 @@ function activetrail_wc_handle_coupon_request_get() {
     if (!isset($_GET['activetrail_coupon']) || sanitize_text_field(wp_unslash($_GET['activetrail_coupon'])) !== 'createCoupon') {
         return;
     }
-    
+
+    // Security: require ActiveTrail's API key (X-AT-Auth) before creating a coupon.
+    if ( ! activetrail_wc_request_has_valid_api_key() ) {
+        activetrail_wc_reject_unauthorized_coupon_request();
+    }
+
     // Ensure WooCommerce is fully loaded.
     if (!function_exists('wc_get_product')) {
         if (class_exists('WooCommerce')) {
@@ -861,7 +916,12 @@ function activetrail_wc_handle_coupon_request_defaults() {
     if ($activetrail_coupon !== 'createDefault') {
         return;
     }
-    
+
+    // Security: require ActiveTrail's API key (X-AT-Auth) before creating a coupon.
+    if ( ! activetrail_wc_request_has_valid_api_key() ) {
+        activetrail_wc_reject_unauthorized_coupon_request();
+    }
+
     // Ensure WooCommerce is fully loaded.
     if (!function_exists('wc_get_product')) {
         if (class_exists('WooCommerce')) {
@@ -975,7 +1035,12 @@ function activetrail_wc_handle_coupon_request_prefix() {
     if ($activetrail_coupon !== 'createPrefix') {
         return;
     }
-    
+
+    // Security: require ActiveTrail's API key (X-AT-Auth) before creating a coupon.
+    if ( ! activetrail_wc_request_has_valid_api_key() ) {
+        activetrail_wc_reject_unauthorized_coupon_request();
+    }
+
     // Ensure WooCommerce is fully loaded.
     if (!function_exists('wc_get_product')) {
         if (class_exists('WooCommerce')) {
@@ -1097,7 +1162,12 @@ function activetrail_wc_handle_coupon_request_auto() {
     if ($activetrail_coupon !== 'createAuto') {
         return;
     }
-    
+
+    // Security: require ActiveTrail's API key (X-AT-Auth) before creating a coupon.
+    if ( ! activetrail_wc_request_has_valid_api_key() ) {
+        activetrail_wc_reject_unauthorized_coupon_request();
+    }
+
     // Ensure WooCommerce is fully loaded.
     if (!function_exists('wc_get_product')) {
         if (class_exists('WooCommerce')) {
@@ -1211,7 +1281,12 @@ function activetrail_wc_handle_coupon_request_custom_defaults() {
     if ($activetrail_coupon !== 'createCustom') {
         return;
     }
-    
+
+    // Security: require ActiveTrail's API key (X-AT-Auth) before creating a coupon.
+    if ( ! activetrail_wc_request_has_valid_api_key() ) {
+        activetrail_wc_reject_unauthorized_coupon_request();
+    }
+
     // Ensure WooCommerce is fully loaded.
     if (!function_exists('wc_get_product')) {
         if (class_exists('WooCommerce')) {

@@ -4,9 +4,9 @@
 
 Tags: activetrail ,ActiveTrail, ActiveTrail for WooCommerce, ActiveTrail WooCommerce, email marketing , automation
 Requires at least: 6.0
-Tested up to: 6.9
+Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.2.6
+Stable tag: 1.2.7
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -163,6 +163,9 @@ Relevant policies:
 
 == Changelog ==
 
+
+= 1.2.7 =
+* Security: Fixed an unauthenticated coupon-creation vulnerability. Several webhook-style endpoints could create WooCommerce coupons without verifying any credential. All coupon-creation endpoints now require the ActiveTrail API key in the X-AT-Auth request header, validated with hash_equals(), matching the authentication already used by the plugin's other coupon endpoints. Requests without a valid key are rejected before any coupon is created. Reported by Ryan Fabella.
 
 = 1.2.6 =
 * Fix: Historical sync no longer fails with a "Network error" on stores with a large number of customers or orders. Starting a sync previously loaded every customer and every order into memory before responding, which exhausted the PHP memory/time limit and killed the request. The sync now starts immediately and reads records in small pages in the background, so peak memory no longer grows with store size.
