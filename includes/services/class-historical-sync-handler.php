@@ -1168,6 +1168,7 @@ class ActiveTrail_Historical_Sync_Handler
             'street' => $street ? $street : '',
             'zip_code' => $postcode ? $postcode : '',
             'subscriptionStatus' => $subscription_status,
+            'tracking_consent' => ( get_user_meta( $user->ID, '_activetrail_tracking_consent', true ) === 'yes' ), // CNIL, always boolean
             'registration_date' => $user->user_registered,
             'source' => 'woocommerce_historical_sync',
             'externalId' => $external_id,
@@ -1268,12 +1269,20 @@ class ActiveTrail_Historical_Sync_Handler
         $external_id = 'WC-CONTACT-' . md5($email);
         $customer_id = $order->get_customer_id();
 
+        // Tracking consent (CNIL) - always sent as a boolean. Prefer the order's own
+        // value; fall back to the customer's stored choice for registered users.
+        $tracking_consent = ( get_post_meta( $order->get_id(), '_activetrail_tracking_consent', true ) === 'yes' );
+        if ( ! $tracking_consent && $customer_id ) {
+            $tracking_consent = ( get_user_meta( $customer_id, '_activetrail_tracking_consent', true ) === 'yes' );
+        }
+
         return array(
             'email' => $order->get_billing_email(),
             'first_name' => $order->get_billing_first_name(),
             'last_name' => $order->get_billing_last_name(),
             'phone' => $order->get_billing_phone(),
             'subscriptionStatus' => $subscription_status,
+            'tracking_consent' => $tracking_consent, // CNIL, always boolean
             'registration_date' => $order->get_date_created()->format('Y-m-d H:i:s'),
             'source' => 'woocommerce_historical_sync',
             'externalId' => $external_id,

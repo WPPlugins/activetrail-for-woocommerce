@@ -586,6 +586,22 @@ class ActiveTrail_Plugin {
 			'default'  => $default_checked,
 		);
 
+		// Separate, optional tracking-consent checkbox (CNIL), if enabled.
+		if ( ! empty( $settings['enable_tracking_consent'] ) ) {
+			$tracking_text = ! empty( $settings['tracking_consent_text'] )
+				? $settings['tracking_consent_text']
+				: esc_html__( 'I agree to the use of tracking for analytics and marketing purposes', 'activetrail-for-woocommerce' );
+
+			$fields['billing']['activetrail_tracking_consent'] = array(
+				'type'     => 'checkbox',
+				'label'    => $tracking_text,
+				'required' => false,
+				'class'    => array( 'form-row-wide' ),
+				'priority' => 121,
+				'default'  => 0,
+			);
+		}
+
 		return $fields;
 	}
 
@@ -601,8 +617,9 @@ class ActiveTrail_Plugin {
 	 * Remove optional text from consent field
 	 */
 	public function remove_optional_text_from_consent_field( $field, $key, $args, $value ) {
-		// Only modify the consent field (key may be activetrail_consent or billing_activetrail_consent).
-		if ( $key === 'activetrail_consent' || $key === 'billing_activetrail_consent' || strpos( $key, 'activetrail_consent' ) !== false ) {
+		// Only modify our consent fields (marketing or tracking consent; key may be prefixed with billing_).
+		if ( $key === 'activetrail_consent' || $key === 'billing_activetrail_consent' || strpos( $key, 'activetrail_consent' ) !== false
+			|| $key === 'activetrail_tracking_consent' || $key === 'billing_activetrail_tracking_consent' || strpos( $key, 'activetrail_tracking_consent' ) !== false ) {
 			// Remove the optional text span and any surrounding spaces/nbsp (works for any language).
 			$field = preg_replace( '/&nbsp;?\s*<span class="optional">.*?<\/span>/', '', $field );
 
@@ -641,6 +658,19 @@ class ActiveTrail_Plugin {
 
 			// We don't update user meta when consent is not given.
 			// This preserves any previous consent the user might have given.
+		}
+
+		// Tracking consent (CNIL): always store an explicit yes/no on the order so the
+		// boolean can always be sent to ActiveTrail.
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- WooCommerce checkout form handles nonce verification
+		$tracking_given = ActiveTrail_Consent_Helper::has_tracking_consent_from_data( $_POST );
+		update_post_meta( $order_id, '_activetrail_tracking_consent', $tracking_given ? 'yes' : 'no' );
+
+		$customer_id = $order->get_customer_id();
+		if ( $customer_id ) {
+			// Persist the latest explicit choice on the user too.
+			update_user_meta( $customer_id, '_activetrail_tracking_consent', $tracking_given ? 'yes' : 'no' );
+			update_user_meta( $customer_id, '_activetrail_tracking_consent_date', current_time( 'mysql' ) );
 		}
 	}
 

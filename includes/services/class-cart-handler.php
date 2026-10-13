@@ -1022,18 +1022,27 @@ class ActiveTrail_Cart_Handler {
 			);
 		}
 
+		// Tracking consent (CNIL) - cart tracking is registered-users-only, so read it
+		// from the current user's meta. Always carried as a boolean.
+		$tracking_consent = false;
+		$cart_user_id     = get_current_user_id();
+		if ( $cart_user_id ) {
+			$tracking_consent = ( get_user_meta( $cart_user_id, '_activetrail_tracking_consent', true ) === 'yes' );
+		}
+
 		$data = array(
-			'session_id'     => $this->get_session_id(),
-			'customer_email' => $this->get_customer_email(),
-			'cart_total'     => $cart->get_cart_contents_total(),
-			'cart_tax'       => $cart->get_cart_contents_tax(),
-			'cart_subtotal'  => $cart->get_subtotal(),
-			'cart_count'     => $cart->get_cart_contents_count(),
-			'currency'       => get_woocommerce_currency(),
-			'items'          => $items,
-			'group_id'       => ! empty( $this->settings['group_id'] ) ? intval( $this->settings['group_id'] ) : null,
-			'created_at'     => current_time( 'mysql' ),
-			'updated_at'     => current_time( 'mysql' ),
+			'session_id'       => $this->get_session_id(),
+			'customer_email'   => $this->get_customer_email(),
+			'cart_total'       => $cart->get_cart_contents_total(),
+			'cart_tax'         => $cart->get_cart_contents_tax(),
+			'cart_subtotal'    => $cart->get_subtotal(),
+			'cart_count'       => $cart->get_cart_contents_count(),
+			'currency'         => get_woocommerce_currency(),
+			'items'            => $items,
+			'group_id'         => ! empty( $this->settings['group_id'] ) ? intval( $this->settings['group_id'] ) : null,
+			'tracking_consent' => $tracking_consent,
+			'created_at'       => current_time( 'mysql' ),
+			'updated_at'       => current_time( 'mysql' ),
 		);
 
 		return apply_filters( 'activetrail_cart_data', $data );

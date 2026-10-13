@@ -41,6 +41,8 @@ class ActiveTrail_Settings {
 		'consent_required'            => false, // If true, user must check marketing consent to continue checkout/registration.
 		'enable_registration_consent' => true, // Enable registration consent by default
 		'sync_without_consent'        => false,
+		'enable_tracking_consent'     => false, // Separate CNIL tracking-consent checkbox (checkout + registration).
+		'tracking_consent_text'       => '', // Editable label for the tracking-consent checkbox.
 		'enable_cart_tracking'        => true,
 		'cart_update_frequency'       => 900, // Default to 15 minutes (900 seconds)
 		'cart_event_interval_minutes' => 15, // Default to 15 minutes
@@ -71,6 +73,11 @@ class ActiveTrail_Settings {
 		// Set default consent text if empty (always store in English for translation).
 		if ( empty( $settings['consent_text'] ) ) {
 			$settings['consent_text'] = 'I agree to receive marketing emails';
+		}
+
+		// Set default tracking-consent text if empty (always store in English for translation).
+		if ( empty( $settings['tracking_consent_text'] ) ) {
+			$settings['tracking_consent_text'] = 'I agree to the use of tracking for analytics and marketing purposes';
 		}
 
 		// Set default feed title if empty.
@@ -312,6 +319,7 @@ class ActiveTrail_Settings {
 			'consent_required',
 			'enable_registration_consent',
 			'sync_without_consent',
+			'enable_tracking_consent',
 			'enable_cart_tracking',
 			'enable_product_feed',
 			'debug_mode',
@@ -324,6 +332,7 @@ class ActiveTrail_Settings {
 		// Sanitize text settings.
 		$text_settings = array(
 			'consent_text',
+			'tracking_consent_text',
 			'feed_title',
 			'feed_description',
 		);

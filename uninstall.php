@@ -43,6 +43,8 @@ function activetrail_wc_uninstall() {
 		'activetrail_consent_checked_by_default',
 		'activetrail_consent_required',
 		'activetrail_sync_without_consent',
+		'activetrail_enable_tracking_consent',
+		'activetrail_tracking_consent_text',
 		'activetrail_enable_cart_tracking',
 		'activetrail_enable_product_feed',
 		'activetrail_feed_title',

@@ -78,8 +78,11 @@ class ActiveTrail_User_Registration_Handler {
 	 * Add consent field to registration form
 	 */
 	public function add_registration_consent_field() {
-		$settings = ActiveTrail_Settings::get_all();
-		if ( ! isset( $settings['enable_registration_consent'] ) || ! $settings['enable_registration_consent'] ) {
+		$settings       = ActiveTrail_Settings::get_all();
+		$show_marketing = ! empty( $settings['enable_registration_consent'] );
+		$show_tracking  = ! empty( $settings['enable_tracking_consent'] );
+
+		if ( ! $show_marketing && ! $show_tracking ) {
 			return;
 		}
 		// Prevent duplicate fields.
@@ -89,53 +92,92 @@ class ActiveTrail_User_Registration_Handler {
 		}
 		$field_added = true;
 
-		// Use custom consent text from settings, or fall back to translated default.
-		$consent_text = ! empty( $settings['consent_text'] )
-			? $settings['consent_text']
-			: esc_html__( 'I agree to receive marketing emails', 'activetrail-for-woocommerce' );
+		if ( $show_marketing ) {
+			// Use custom consent text from settings, or fall back to translated default.
+			$consent_text = ! empty( $settings['consent_text'] )
+				? $settings['consent_text']
+				: esc_html__( 'I agree to receive marketing emails', 'activetrail-for-woocommerce' );
 
-		// When "Marketing consent checked by default" is enabled, render the checkbox as checked.
-		$checked_by_default = ! empty( $settings['consent_checked_by_default'] );
-		?>
-		<p class="woocommerce-form-row form-row">
-			<label class="woocommerce-form__label woocommerce-form__label-for-checkbox woocommerce-form-login__rememberme">
-				<input class="woocommerce-form__input woocommerce-form__input-checkbox" name="activetrail_registration_consent"
-					type="checkbox" id="activetrail_registration_consent" value="1" <?php checked( $checked_by_default, true ); ?> />
-				<?php echo esc_html( $consent_text ); ?>
-			</label>
-		</p>
-		<?php
+			// When "Marketing consent checked by default" is enabled, render the checkbox as checked.
+			$checked_by_default = ! empty( $settings['consent_checked_by_default'] );
+			?>
+			<p class="woocommerce-form-row form-row">
+				<label class="woocommerce-form__label woocommerce-form__label-for-checkbox woocommerce-form-login__rememberme">
+					<input class="woocommerce-form__input woocommerce-form__input-checkbox" name="activetrail_registration_consent"
+						type="checkbox" id="activetrail_registration_consent" value="1" <?php checked( $checked_by_default, true ); ?> />
+					<?php echo esc_html( $consent_text ); ?>
+				</label>
+			</p>
+			<?php
+		}
+
+		if ( $show_tracking ) {
+			// Separate, optional tracking-consent checkbox (CNIL). Always unchecked by default.
+			$tracking_text = ! empty( $settings['tracking_consent_text'] )
+				? $settings['tracking_consent_text']
+				: esc_html__( 'I agree to the use of tracking for analytics and marketing purposes', 'activetrail-for-woocommerce' );
+			?>
+			<p class="woocommerce-form-row form-row">
+				<label class="woocommerce-form__label woocommerce-form__label-for-checkbox woocommerce-form-login__rememberme">
+					<input class="woocommerce-form__input woocommerce-form__input-checkbox" name="activetrail_tracking_registration_consent"
+						type="checkbox" id="activetrail_tracking_registration_consent" value="1" />
+					<?php echo esc_html( $tracking_text ); ?>
+				</label>
+			</p>
+			<?php
+		}
 	}
 
 	/**
 	 * Add consent field to my-account page
 	 */
 	public function add_account_consent_field() {
-		$settings = ActiveTrail_Settings::get_all();
-		if ( ! isset( $settings['enable_registration_consent'] ) || ! $settings['enable_registration_consent'] ) {
+		$settings       = ActiveTrail_Settings::get_all();
+		$show_marketing = ! empty( $settings['enable_registration_consent'] );
+		$show_tracking  = ! empty( $settings['enable_tracking_consent'] );
+
+		if ( ! $show_marketing && ! $show_tracking ) {
 			return;
 		}
 
-		// Get current user's consent status.
-		$user_id    = get_current_user_id();
-		$consent    = get_user_meta( $user_id, '_activetrail_registration_consent', true );
-		$is_checked = $consent === 'yes';
-
-		// Use custom consent text from settings, or fall back to translated default.
-		$consent_text = ! empty( $settings['consent_text'] )
-			? $settings['consent_text']
-			: esc_html__( 'I agree to receive marketing emails', 'activetrail-for-woocommerce' );
+		$user_id = get_current_user_id();
 		?>
 		<fieldset>
 			<legend><?php esc_html_e( 'Newsletter Preferences', 'activetrail-for-woocommerce' ); ?></legend>
-			<p class="woocommerce-form-row form-row">
-				<label class="woocommerce-form__label woocommerce-form__label-for-checkbox">
-					<input class="woocommerce-form__input woocommerce-form__input-checkbox"
-						name="activetrail_registration_consent" type="checkbox" id="activetrail_registration_consent" value="1"
-						<?php checked( $is_checked, true ); ?> />
-					<?php echo esc_html( $consent_text ); ?>
-				</label>
-			</p>
+			<?php if ( $show_marketing ) : ?>
+				<?php
+				$consent    = get_user_meta( $user_id, '_activetrail_registration_consent', true );
+				$is_checked = $consent === 'yes';
+				$consent_text = ! empty( $settings['consent_text'] )
+					? $settings['consent_text']
+					: esc_html__( 'I agree to receive marketing emails', 'activetrail-for-woocommerce' );
+				?>
+				<p class="woocommerce-form-row form-row">
+					<label class="woocommerce-form__label woocommerce-form__label-for-checkbox">
+						<input class="woocommerce-form__input woocommerce-form__input-checkbox"
+							name="activetrail_registration_consent" type="checkbox" id="activetrail_registration_consent" value="1"
+							<?php checked( $is_checked, true ); ?> />
+						<?php echo esc_html( $consent_text ); ?>
+					</label>
+				</p>
+			<?php endif; ?>
+			<?php if ( $show_tracking ) : ?>
+				<?php
+				$tracking          = get_user_meta( $user_id, '_activetrail_tracking_consent', true );
+				$tracking_checked  = $tracking === 'yes';
+				$tracking_text = ! empty( $settings['tracking_consent_text'] )
+					? $settings['tracking_consent_text']
+					: esc_html__( 'I agree to the use of tracking for analytics and marketing purposes', 'activetrail-for-woocommerce' );
+				?>
+				<p class="woocommerce-form-row form-row">
+					<label class="woocommerce-form__label woocommerce-form__label-for-checkbox">
+						<input class="woocommerce-form__input woocommerce-form__input-checkbox"
+							name="activetrail_tracking_registration_consent" type="checkbox" id="activetrail_tracking_registration_consent" value="1"
+							<?php checked( $tracking_checked, true ); ?> />
+						<?php echo esc_html( $tracking_text ); ?>
+					</label>
+				</p>
+			<?php endif; ?>
 		</fieldset>
 		<?php
 	}
@@ -195,10 +237,36 @@ class ActiveTrail_User_Registration_Handler {
 				update_user_meta( $user_id, 'activetrail_optin', 'no' );
 				update_user_meta( $user_id, 'activetrail_subscribe', '0' );
 			}
+
+			// Tracking consent (CNIL): only persist when the feature is enabled, so we
+			// never overwrite a stored choice while the checkbox is hidden.
+			if ( ! empty( ActiveTrail_Settings::get( 'enable_tracking_consent' ) ) ) {
+				$tracking_given = $this->is_tracking_consent_given( $_POST ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- WordPress account form handles nonce verification
+				update_user_meta( $user_id, '_activetrail_tracking_consent', $tracking_given ? 'yes' : 'no' );
+				update_user_meta( $user_id, '_activetrail_tracking_consent_date', current_time( 'mysql' ) );
+			}
 		} catch ( Exception $e ) {
 			// Log the error but don't fail the form submission.
 			$this->log( 'Error during account consent update: ' . $e->getMessage(), 'error' );
 		}
+	}
+
+	/**
+	 * Determine whether tracking consent was given in posted data.
+	 *
+	 * Covers both the registration/account field name and the checkout field names.
+	 *
+	 * @param array $data Posted data.
+	 * @return bool
+	 */
+	private function is_tracking_consent_given( $data ) {
+		if ( isset( $data['activetrail_tracking_registration_consent'] ) && sanitize_text_field( wp_unslash( $data['activetrail_tracking_registration_consent'] ) ) ) {
+			return true;
+		}
+		if ( class_exists( 'ActiveTrail_Consent_Helper' ) && is_array( $data ) ) {
+			return ActiveTrail_Consent_Helper::has_tracking_consent_from_data( $data );
+		}
+		return false;
 	}
 
 	/**
@@ -263,6 +331,15 @@ class ActiveTrail_User_Registration_Handler {
 				// Add standard meta keys for compatibility with other plugins.
 				update_user_meta( $customer_id, 'activetrail_optin', 'no' );
 				update_user_meta( $customer_id, 'activetrail_subscribe', '0' );
+			}
+
+			// Tracking consent (CNIL): always store an explicit yes/no when the feature
+			// is enabled, from either the registration field or the checkout checkbox.
+			if ( ! empty( ActiveTrail_Settings::get( 'enable_tracking_consent' ) ) ) {
+				// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Registration/checkout form context
+				$tracking_given = $this->is_tracking_consent_given( $_POST );
+				update_user_meta( $customer_id, '_activetrail_tracking_consent', $tracking_given ? 'yes' : 'no' );
+				update_user_meta( $customer_id, '_activetrail_tracking_consent_date', current_time( 'mysql' ) );
 			}
 
 			// Registration during checkout: copy billing fields from POST to user meta
@@ -420,6 +497,9 @@ class ActiveTrail_User_Registration_Handler {
 		$has_consent     = ( $reg_consent === 'yes' || $checkout_consent === 'yes' );
 		$subscriber_status = $has_consent;
 
+		// Tracking consent (CNIL) - always sent as a boolean.
+		$tracking_consent = ( get_user_meta( $user->ID, '_activetrail_tracking_consent', true ) === 'yes' );
+
 		// Format data according to what the API client expects.
 		$user_data = array(
 			'email'              => $user->user_email,
@@ -433,6 +513,7 @@ class ActiveTrail_User_Registration_Handler {
 			'postcode'           => $postcode ? $postcode : '', // Also include as postcode for compatibility
 			'consent'            => $has_consent,
 			'subscriptionStatus' => $subscriber_status, // Always set explicitly
+			'tracking_consent'   => $tracking_consent, // CNIL tracking consent, always boolean
 			'registration_date'  => $user->user_registered,
 			'source'             => 'woocommerce_registration',
 			'group_id'           => isset( $settings['group_id'] ) ? $settings['group_id'] : '',

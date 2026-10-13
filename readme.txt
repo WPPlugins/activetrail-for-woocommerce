@@ -6,7 +6,7 @@ Tags: activetrail ,ActiveTrail, ActiveTrail for WooCommerce, ActiveTrail WooComm
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.2.7
+Stable tag: 1.2.8
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -163,6 +163,9 @@ Relevant policies:
 
 == Changelog ==
 
+
+= 1.2.8 =
+* Feature: Added a separate, optional tracking consent (CNIL) checkbox, independent of the marketing consent checkbox. It appears on the checkout form, the registration form, and the My Account page, and the site administrator can enable/disable it and edit its text under WooCommerce > Settings > ActiveTrail. The choice is sent to ActiveTrail as a boolean tracking_consent parameter on every contact, order, cart, and historical sync, and is always sent (true or false) regardless of whether the box was checked.
 
 = 1.2.7 =
 * Security: Fixed an unauthenticated coupon-creation vulnerability. Several webhook-style endpoints could create WooCommerce coupons without verifying any credential. All coupon-creation endpoints now require the ActiveTrail API key in the X-AT-Auth request header, validated with hash_equals(), matching the authentication already used by the plugin's other coupon endpoints. Requests without a valid key are rejected before any coupon is created. Reported by Ryan Fabella.

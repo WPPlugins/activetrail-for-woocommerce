@@ -392,6 +392,11 @@ class ActiveTrail_API_Client {
 			$customer_data['subscriptionStatus'] = $user_data['subscriptionStatus'];
 		}
 
+		// Add tracking_consent (CNIL) if provided in user_data - always a boolean.
+		if ( isset( $user_data['tracking_consent'] ) ) {
+			$customer_data['tracking_consent'] = (bool) $user_data['tracking_consent'];
+		}
+
 		// Add group ID if provided - check user_data first, then fallback to settings.
 		$group_id = null;
 		if ( ! empty( $user_data['group_id'] ) && is_numeric( $user_data['group_id'] ) && intval( $user_data['group_id'] ) > 0 ) {
@@ -781,6 +786,11 @@ class ActiveTrail_API_Client {
 					'email'          => $cart_data['email'],
 				)
 			);
+		}
+
+		// Add tracking_consent (CNIL) from cart_data if available - always a boolean.
+		if ( isset( $cart_data['tracking_consent'] ) ) {
+			$customer_data['tracking_consent'] = (bool) $cart_data['tracking_consent'];
 		}
 
 		// Add subscriptionStatus from cart_data if available.
@@ -2382,6 +2392,9 @@ class ActiveTrail_API_Client {
 		$consent             = get_post_meta( $order->get_id(), '_activetrail_consent', true );
 		$subscription_status = ( $consent === 'yes' ) ? true : false;
 
+		// Tracking consent (CNIL) - always sent as a boolean.
+		$tracking_consent = ( get_post_meta( $order->get_id(), '_activetrail_tracking_consent', true ) === 'yes' );
+
 		// Log consent status for debugging.
 		if ( function_exists( 'activetrail_logger' ) ) {
 			activetrail_logger()->api(
@@ -2435,6 +2448,7 @@ class ActiveTrail_API_Client {
 			'storeId'            => 1, // Required field
 			'locationType'       => 'Online', // Fixed value for the store location type
 			'subscriptionStatus' => $subscription_status, // Always explicitly set to true or false
+			'tracking_consent'   => $tracking_consent, // CNIL tracking consent, always sent as boolean
 			'orderLocationType'  => $this->determine_order_location_type( $order ), // Dynamic based on order contents
 			'status'             => $order->get_status(), // Added order status
 		);

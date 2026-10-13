@@ -3,7 +3,7 @@
  * Plugin Name: ActiveTrail for WooCommerce
  * Plugin URI: https://wordpress.org/plugins/activetrail-for-woocommerce/
  * Description: Integrate WooCommerce store with ActiveTrail API for marketing automation, customer sync, and dynamic coupons.
- * Version: 1.2.7
+ * Version: 1.2.8
  * Author: ActiveTrail
  * Author URI: https://www.activetrail.com
  * Text Domain: activetrail-for-woocommerce
@@ -26,7 +26,7 @@ if (!defined('ABSPATH')) {
 }
 
 // Define plugin constants.
-define('ACTIVETRAIL_WC_VERSION', '1.2.7');
+define('ACTIVETRAIL_WC_VERSION', '1.2.8');
 define('ACTIVETRAIL_WC_PLUGIN_FILE', __FILE__);
 define('ACTIVETRAIL_WC_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('ACTIVETRAIL_WC_PLUGIN_URL', plugin_dir_url(__FILE__));
@@ -2073,6 +2073,8 @@ function activetrail_wc_deactivate() {
         'activetrail_consent_checked_by_default',
         'activetrail_consent_required',
         'activetrail_sync_without_consent',
+        'activetrail_enable_tracking_consent',
+        'activetrail_tracking_consent_text',
         'activetrail_enable_cart_tracking',
         'activetrail_enable_product_feed',
         'activetrail_feed_title',

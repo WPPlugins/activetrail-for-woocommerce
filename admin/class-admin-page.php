@@ -413,6 +413,24 @@ class ActiveTrail_Admin_Page {
                 'default' => ! empty( $current_settings['consent_checked_by_default'] ) ? 'yes' : 'no'
             ),
 
+            // Separate, optional tracking-consent checkbox (CNIL). Independent of marketing consent.
+            array(
+                'name' => esc_html__('Enable Tracking Consent Checkbox', 'activetrail-for-woocommerce'),
+                'type' => 'checkbox',
+                'desc' => esc_html__('Add a separate tracking consent checkbox (CNIL) to the checkout and registration forms.', 'activetrail-for-woocommerce'),
+                'id' => 'activetrail_enable_tracking_consent',
+                'default' => ! empty( $current_settings['enable_tracking_consent'] ) ? 'yes' : 'no'
+            ),
+
+            array(
+                'name' => esc_html__('Tracking Consent Text', 'activetrail-for-woocommerce'),
+                'type' => 'textarea',
+                'desc' => esc_html__('Text displayed next to the tracking consent checkbox.', 'activetrail-for-woocommerce'),
+                'id' => 'activetrail_tracking_consent_text',
+                'default' => $current_settings['tracking_consent_text'],
+                'css' => 'min-width:300px; height:60px;'
+            ),
+
             array(
                 'type' => 'sectionend',
                 'id' => 'activetrail_checkout_settings'
@@ -717,6 +735,8 @@ class ActiveTrail_Admin_Page {
             'consent_required' => false,
             'enable_registration_consent' => get_option('activetrail_enable_registration_consent', 'no') === 'yes',
             'sync_without_consent' => get_option('activetrail_sync_without_consent', 'no') === 'yes',
+            'enable_tracking_consent' => get_option('activetrail_enable_tracking_consent', 'no') === 'yes',
+            'tracking_consent_text' => get_option('activetrail_tracking_consent_text', ''),
                         'enable_cart_tracking' => get_option('activetrail_enable_cart_tracking', 'yes') === 'yes',
             'enable_product_feed' => true, // Always enabled
             'feed_title' => get_option('activetrail_feed_title', ''),
