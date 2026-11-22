@@ -184,18 +184,13 @@
 			ActiveTrailCheckout.updateRegistrationConsentUI( isChecked );
 
 			// For my-account page, use form submission instead of AJAX
-			if (window.location.href.indexOf( 'my-account' ) > -1) {
-				// Don't send AJAX, let the form handle it
-				console.log( 'Consent checkbox changed on my-account page, will be handled by form submission' );
-			} else {
+			if (window.location.href.indexOf( 'my-account' ) === -1) {
 				// Send AJAX request to update consent status if user is logged in
 				if (typeof ActiveTrailAjax !== 'undefined') {
 					ActiveTrailAjax.updateConsent(
 						isChecked,
 						function (response) {
-							if (response.success) {
-								console.log( 'Consent updated successfully' );
-							} else {
+							if ( ! response.success) {
 								console.error( 'Failed to update consent:', response.data.message );
 							}
 						}
@@ -208,18 +203,7 @@
 		 * Track consent state
 		 */
 		trackConsentState: function (consented) {
-			// Store consent state for analytics
-			if (typeof gtag !== 'undefined') {
-				gtag(
-					'event',
-					'marketing_consent',
-					{
-						'consent_given': consented,
-						'source': 'activetrail_checkout'
-					}
-				);
-			}
-
+			// Do not push to the site's gtag/dataLayer: it would forward unknown events to the merchant's Ads/GA4.
 			// Store in session storage for persistence
 			try {
 				sessionStorage.setItem( 'activetrail_consent', consented ? '1' : '0' );
@@ -232,18 +216,7 @@
 		 * Track registration consent state
 		 */
 		trackRegistrationConsentState: function (consented) {
-			// Store registration consent state for analytics
-			if (typeof gtag !== 'undefined') {
-				gtag(
-					'event',
-					'registration_marketing_consent',
-					{
-						'consent_given': consented,
-						'source': 'activetrail_checkout'
-					}
-				);
-			}
-
+			// Do not push to the site's gtag/dataLayer: it would forward unknown events to the merchant's Ads/GA4.
 			// Store in session storage for persistence
 			try {
 				sessionStorage.setItem( 'activetrail_registration_consent', consented ? '1' : '0' );
@@ -270,9 +243,8 @@
 		 * Handle checkout updated
 		 */
 		onCheckoutUpdated: function () {
-			// Re-enhance consent field after checkout update
-			ActiveTrailCheckout.enhanceConsentField();
-			ActiveTrailCheckout.enhanceRegistrationConsentField();
+			// Checkout fragments are re-rendered: only re-apply styling, do not re-track consent state.
+			$( '#activetrail_registration_consent' ).closest( '.form-row' ).addClass( 'activetrail-consent-row' );
 		},
 
 		/**

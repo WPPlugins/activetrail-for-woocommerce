@@ -3,7 +3,7 @@
  * Plugin Name: ActiveTrail for WooCommerce
  * Plugin URI: https://wordpress.org/plugins/activetrail-for-woocommerce/
  * Description: Integrate WooCommerce store with ActiveTrail API for marketing automation, customer sync, and dynamic coupons.
- * Version: 1.2.8
+ * Version: 1.2.9
  * Author: ActiveTrail
  * Author URI: https://www.activetrail.com
  * Text Domain: activetrail-for-woocommerce
@@ -26,7 +26,7 @@ if (!defined('ABSPATH')) {
 }
 
 // Define plugin constants.
-define('ACTIVETRAIL_WC_VERSION', '1.2.8');
+define('ACTIVETRAIL_WC_VERSION', '1.2.9');
 define('ACTIVETRAIL_WC_PLUGIN_FILE', __FILE__);
 define('ACTIVETRAIL_WC_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('ACTIVETRAIL_WC_PLUGIN_URL', plugin_dir_url(__FILE__));
@@ -1968,6 +1968,31 @@ function activetrail_wc_clear_legacy_debounced_cron() {
     update_option( 'activetrail_wc_debounced_cron_v2', 'yes' );
 }
 add_action( 'plugins_loaded', 'activetrail_wc_clear_legacy_debounced_cron', 21 );
+
+/**
+ * One-time migration to the single-event cart debounce (1.2.9).
+ * Pre-1.2.9 code queued one cron event per cart change (session_id, snapshot_time), which fired
+ * back-to-back and flooded the Cart API. Clear those queued events and the per-change snapshots
+ * stored in user meta; new events carry only (session_id) and are re-scheduled on every change.
+ */
+function activetrail_wc_migrate_cart_debounce_v3() {
+    if ( get_option( 'activetrail_wc_debounced_cron_v3', '' ) === 'yes' ) {
+        return;
+    }
+    wp_clear_scheduled_hook( 'activetrail_debounced_cart_sync' );
+
+    global $wpdb;
+    // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- One-time cleanup of obsolete plugin meta.
+    $wpdb->query(
+        $wpdb->prepare(
+            "DELETE FROM {$wpdb->usermeta} WHERE meta_key LIKE %s",
+            $wpdb->esc_like( '_activetrail_cart_snapshot_' ) . '%'
+        )
+    );
+
+    update_option( 'activetrail_wc_debounced_cron_v3', 'yes' );
+}
+add_action( 'plugins_loaded', 'activetrail_wc_migrate_cart_debounce_v3', 22 );
 
 /**
  * Schedule plugin cron events

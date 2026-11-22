@@ -6,7 +6,7 @@ Tags: activetrail ,ActiveTrail, ActiveTrail for WooCommerce, ActiveTrail WooComm
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.2.8
+Stable tag: 1.2.9
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -163,6 +163,10 @@ Relevant policies:
 
 == Changelog ==
 
+
+= 1.2.9 =
+* Fix: Cart updates are now truly debounced. Previously every cart change (e.g. clicking +/- on a quantity several times) queued its own sync, and all of them were sent to ActiveTrail within milliseconds of each other, each with an intermediate cart state. Now a burst of changes results in a single Cart sync with the final cart, sent 10 seconds after the last change, and a cart identical to the one already sent is not sent again.
+* Fix: The checkout script no longer sends marketing_consent / registration_marketing_consent events to the site's Google tag (gtag). These events were forwarded to the store's own Google Ads and GA4 properties on every checkout load and update. Consent state is still kept in the browser session and sent to ActiveTrail as before.
 
 = 1.2.8 =
 * Feature: Added a separate, optional tracking consent (CNIL) checkbox, independent of the marketing consent checkbox. It appears on the checkout form, the registration form, and the My Account page, and the site administrator can enable/disable it and edit its text under WooCommerce > Settings > ActiveTrail. The choice is sent to ActiveTrail as a boolean tracking_consent parameter on every contact, order, cart, and historical sync, and is always sent (true or false) regardless of whether the box was checked.

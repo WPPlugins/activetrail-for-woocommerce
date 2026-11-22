@@ -17,6 +17,11 @@ if ( ! defined( 'ABSPATH' ) ) {
 class ActiveTrail_Cart_Handler {
 
 	/**
+	 * Seconds of cart inactivity before the pending cart is sent to ActiveTrail.
+	 */
+	const CART_DEBOUNCE_SECONDS = 10;
+
+	/**
 	 * API Client instance
 	 *
 	 * @var ActiveTrail_API_Client
@@ -96,6 +101,7 @@ class ActiveTrail_Cart_Handler {
 		add_action( 'woocommerce_cart_item_removed', array( $this, 'handle_cart_item_removed' ), 10, 2 );
 		add_action( 'woocommerce_cart_item_restored', array( $this, 'handle_cart_item_restored' ), 10, 2 );
 		add_action( 'woocommerce_after_cart_item_quantity_update', array( $this, 'handle_cart_quantity_update' ), 10, 4 );
+		add_action( 'woocommerce_cart_emptied', array( $this, 'reset_cart_debounce_state' ) );
 
 		// Session hooks.
 		add_action( 'wp_loaded', array( $this, 'track_cart_session' ) );
@@ -288,11 +294,17 @@ class ActiveTrail_Cart_Handler {
 		// Store updated cart data.
 		$this->store_cart_data( $session_id, $cart_data );
 
+		// Skip if this exact cart (incl. email) was already sent by the debounced sync.
+		if ( $this->is_cart_already_sent( $session_id, $cart_data ) ) {
+			$this->log( 'Checkout cart sync skipped - cart unchanged since last sync for session: ' . $session_id, 'debug' );
+			return;
+		}
+
 		// Sync to ActiveTrail ללא ת׳רוטלינג גלובלי – שינוי בצ'קאאוט הוא גם שינוי עגלה לגיטימי.
 		$result = $this->sync_cart( $cart_data );
 
 		if ( is_array( $result ) && ! empty( $result['success'] ) ) {
-			$this->update_last_cart_sync_time( $session_id );
+			$this->remember_sent_cart( $session_id, $cart_data );
 		}
 	}
 
@@ -328,7 +340,12 @@ class ActiveTrail_Cart_Handler {
 	}
 
 	/**
-	 * Track cart update
+	 * Track cart update (real debounce).
+	 *
+	 * Every cart change overwrites a single pending snapshot for the session and
+	 * re-schedules one sync event CART_DEBOUNCE_SECONDS from now. A burst of changes
+	 * (e.g. clicking +/- several times) therefore results in one Cart call with the
+	 * final cart, instead of one call per intermediate state.
 	 */
 	private function track_cart_update() {
 		// Check if cart tracking is enabled.
@@ -339,6 +356,8 @@ class ActiveTrail_Cart_Handler {
 
 		if ( ! WC()->cart || WC()->cart->is_empty() ) {
 			$this->log( 'track_cart_update called but cart is empty, skipping', 'debug' );
+			// Last item removed: drop any pending sync so the previous (non-empty) cart is not sent.
+			$this->reset_cart_debounce_state();
 			return;
 		}
 
@@ -352,246 +371,130 @@ class ActiveTrail_Cart_Handler {
 			return;
 		}
 
-		// Debounce is timer-only: we do not check "last sync" or throttle here; every change schedules a new 10s event.
-		// Capture the time of this specific change - used to create a distinct
-		// snapshot and a distinct debounced event for this change.
-		$snapshot_time = time();
-
 		$cart_data = $this->prepare_cart_data();
 
-		// Only log cart data in debug mode if explicitly needed (too verbose for normal operation).
-		// $this->log( 'track_cart_update called with cart data: ' . wp_json_encode( $cart_data ), 'debug' );
+		// Keep the abandoned-cart tracking table up to date.
+		$this->store_cart_data( $session_id, $cart_data );
 
-		// Store a cart snapshot for this specific change. We keep one snapshot per change,
-		// keyed by its timestamp, so שכל שינוי יקבל איוונט נפרד אחרי 10 שניות.
-		$this->store_cart_snapshot_for_debounce( $session_id, $cart_data, $snapshot_time );
+		// Only the latest snapshot is kept; cron loads it from the transient (no WC session in cron).
+		set_transient( $this->get_pending_cart_key( $session_id ), $cart_data, 15 * MINUTE_IN_SECONDS );
 
-		// Store cart_data in a transient so cron can load it without relying on cron args
-		// (WordPress cron often drops or truncates large 3rd argument when serializing).
-		$transient_key = 'activetrail_debounced_cart_' . $session_id . '_' . $snapshot_time;
-		set_transient( $transient_key, $cart_data, 15 * MINUTE_IN_SECONDS );
-
-		// Schedule with only 2 args so cron storage never drops payload; callback loads from transient.
-		wp_schedule_single_event(
-			$snapshot_time + 10,
-			'activetrail_debounced_cart_sync',
-			array( $session_id, $snapshot_time )
-		);
+		// Push the single pending event forward instead of queueing one event per change.
+		$args = array( $session_id );
+		$next = wp_next_scheduled( 'activetrail_debounced_cart_sync', $args );
+		if ( $next ) {
+			wp_unschedule_event( $next, 'activetrail_debounced_cart_sync', $args );
+		}
+		wp_schedule_single_event( time() + self::CART_DEBOUNCE_SECONDS, 'activetrail_debounced_cart_sync', $args );
 	}
 
 	/**
-	 * Store cart snapshot for debounced sync
+	 * Transient key holding the latest pending (not yet sent) cart snapshot for a session.
+	 *
+	 * @param string $session_id Session ID.
+	 * @return string
+	 */
+	private function get_pending_cart_key( $session_id ) {
+		return 'activetrail_debounced_cart_' . $session_id;
+	}
+
+	/**
+	 * Transient key holding the signature of the last cart successfully sent for a session.
+	 *
+	 * @param string $session_id Session ID.
+	 * @return string
+	 */
+	private function get_sent_cart_key( $session_id ) {
+		return 'activetrail_cart_sent_sig_' . $session_id;
+	}
+
+	/**
+	 * Whether this exact cart (items, totals, email) was already sent for the session.
 	 *
 	 * @param string $session_id Session ID.
 	 * @param array  $cart_data  Cart data.
-	 * @param int    $timestamp  Snapshot timestamp (per change).
+	 * @return bool
 	 */
-	private function store_cart_snapshot_for_debounce( $session_id, $cart_data, $timestamp ) {
-		$user_id = get_current_user_id();
-		
-		if ( $user_id > 0 ) {
-			// Logged-in user: store a list of snapshots in user_meta, keyed by timestamp.
-			$meta_key  = '_activetrail_cart_snapshot_' . $session_id;
-			$snapshots = get_user_meta( $user_id, $meta_key, true );
-
-			if ( ! is_array( $snapshots ) ) {
-				$snapshots = array();
-			}
-
-			$snapshots[ $timestamp ] = array(
-				'cart_data' => $cart_data,
-				'timestamp' => $timestamp,
-			);
-
-			update_user_meta( $user_id, $meta_key, $snapshots );
-		} else {
-			// Guest user: store a list of snapshots in WooCommerce session.
-			if ( WC()->session ) {
-				$snapshots = WC()->session->get( 'activetrail_cart_snapshots' );
-
-				if ( ! is_array( $snapshots ) ) {
-					$snapshots = array();
-				}
-
-				$snapshots[ $timestamp ] = array(
-					'cart_data' => $cart_data,
-					'timestamp' => $timestamp,
-				);
-
-				WC()->session->set( 'activetrail_cart_snapshots', $snapshots );
-			}
-		}
-		
-		// Also store in database for abandoned cart tracking.
-		$this->store_cart_data( $session_id, $cart_data );
+	private function is_cart_already_sent( $session_id, $cart_data ) {
+		return get_transient( $this->get_sent_cart_key( $session_id ) ) === $this->get_cart_signature( $cart_data );
 	}
 
 	/**
-	 * Handle debounced cart sync (called by WP-Cron after 10 seconds)
+	 * Remember the cart that was just sent, so identical re-sends are skipped.
 	 *
-	 * @param string     $session_id           Session ID.
-	 * @param int|array  $snapshot_time_or_data Snapshot timestamp (per change) OR cart_data array (newer scheduler).
-	 * @param array|null $maybe_cart_data     Optional cart_data when scheduled with three args.
+	 * @param string $session_id Session ID.
+	 * @param array  $cart_data  Cart data.
 	 */
-	public function handle_debounced_cart_sync( $session_id, $snapshot_time_or_data = 0, $maybe_cart_data = null ) {
-		// Check if cart tracking is enabled.
+	private function remember_sent_cart( $session_id, $cart_data ) {
+		// Short-lived: only meant to drop duplicates of a burst, not to suppress a later, legitimately new cart.
+		set_transient( $this->get_sent_cart_key( $session_id ), $this->get_cart_signature( $cart_data ), 15 * MINUTE_IN_SECONDS );
+		$this->update_last_cart_sync_time( $session_id );
+	}
+
+	/**
+	 * Forget the pending and last-sent cart for the current session.
+	 * Called when the cart becomes empty (last item removed, order placed, cart cleared),
+	 * so no stale cart is sent and an identical cart built later is treated as new.
+	 */
+	public function reset_cart_debounce_state() {
+		$session_id = $this->get_session_id();
+		if ( empty( $session_id ) ) {
+			return;
+		}
+
+		delete_transient( $this->get_pending_cart_key( $session_id ) );
+		delete_transient( $this->get_sent_cart_key( $session_id ) );
+
+		$args = array( $session_id );
+		$next = wp_next_scheduled( 'activetrail_debounced_cart_sync', $args );
+		if ( $next ) {
+			wp_unschedule_event( $next, 'activetrail_debounced_cart_sync', $args );
+		}
+	}
+
+	/**
+	 * Handle debounced cart sync (called by WP-Cron CART_DEBOUNCE_SECONDS after the last cart change).
+	 *
+	 * @param string $session_id    Session ID.
+	 * @param mixed  $legacy_unused Second arg of pre-1.2.9 events (ignored; those events are cleared on upgrade).
+	 */
+	public function handle_debounced_cart_sync( $session_id, $legacy_unused = null ) {
 		if ( ! $this->is_cart_tracking_enabled() ) {
 			$this->log( 'Debounced cart sync skipped - cart tracking disabled', 'debug' );
 			return;
 		}
 
-		$snapshot_time = is_numeric( $snapshot_time_or_data ) ? (int) $snapshot_time_or_data : 0;
-
-		// Resolve cart_data: (1) 3rd arg, (2) transient (we always schedule with 2 args + transient now), (3) 2nd arg as array (legacy), (4) user_meta/session/DB below.
-		$cart_data = null;
-		if ( func_num_args() >= 3 && is_array( $maybe_cart_data ) && ! empty( $maybe_cart_data ) ) {
-			$cart_data = $maybe_cart_data;
-			$this->log( 'Debounced cart sync using direct cart_data payload (3rd arg) for session: ' . $session_id, 'debug' );
-		}
-		if ( $cart_data === null && $snapshot_time > 0 ) {
-			$transient_key = 'activetrail_debounced_cart_' . $session_id . '_' . $snapshot_time;
-			$from_transient = get_transient( $transient_key );
-			if ( is_array( $from_transient ) && ! empty( $from_transient ) ) {
-				$cart_data = $from_transient;
-				delete_transient( $transient_key );
-				$this->log( 'Debounced cart sync using transient payload for session: ' . $session_id, 'debug' );
-			}
-		}
-		if ( $cart_data === null && is_array( $snapshot_time_or_data ) && ! empty( $snapshot_time_or_data ) ) {
-			$cart_data = $snapshot_time_or_data;
-			$this->log( 'Debounced cart sync using direct cart_data payload (2nd arg) for session: ' . $session_id, 'debug' );
-		}
-
-		// If we already have cart data from the event payload, we can skip reading from session/user_meta.
-		if ( is_array( $cart_data ) && ! empty( $cart_data ) ) {
-			// Always require a valid email to sync cart - don't create placeholder contacts.
-			if ( empty( $cart_data['customer_email'] ) || strpos( $cart_data['customer_email'], '@cart.placeholder' ) !== false ) {
-				$this->log( 'Debounced cart sync (direct payload) skipped - valid customer email is required', 'debug' );
-				return;
-			}
-
-			// When the timer fires we always send this snapshot; we do not skip based on last sync time.
-			$this->log( 'Sending debounced cart sync (direct payload) for session: ' . $session_id, 'info' );
-
-			$result = $this->sync_cart( $cart_data );
-
-			if ( is_array( $result ) && ! empty( $result['success'] ) ) {
-				$this->update_last_cart_sync_time( $session_id );
-				$this->log( 'Debounced cart sync (direct payload) successful for session: ' . $session_id, 'info' );
-			} else {
-				$this->log( 'Debounced cart sync (direct payload) failed for session: ' . $session_id . ' with result: ' . wp_json_encode( $result ), 'error' );
-			}
-
+		if ( empty( $session_id ) ) {
 			return;
 		}
 
-		// Backward‑compatible path: no cart_data from payload/transient, try user/session snapshots then DB.
-		// In cron there is no logged-in user; for logged-in users session_id is the user ID, so use it for user_meta lookup.
-		$user_id_for_snapshot = ( get_current_user_id() > 0 ) ? get_current_user_id() : ( is_numeric( $session_id ) ? (int) $session_id : 0 );
-		$snapshots = null;
+		// Not deleted after reading: a newer snapshot may be written concurrently and must survive.
+		// Re-sends of the same snapshot are prevented by the last-sent signature check below.
+		$cart_data = get_transient( $this->get_pending_cart_key( $session_id ) );
 
-		// Retrieve stored cart snapshots collection.
-		if ( $user_id_for_snapshot > 0 ) {
-			// Logged-in user (or cron with numeric session_id = user ID): get from user_meta.
-			$snapshots = get_user_meta( $user_id_for_snapshot, '_activetrail_cart_snapshot_' . $session_id, true );
-		} else {
-			// Guest user: get from WooCommerce session (null in cron).
-			if ( WC()->session ) {
-				$snapshots = WC()->session->get( 'activetrail_cart_snapshots' );
-			}
-		}
-
-		if ( empty( $snapshots ) || ! is_array( $snapshots ) ) {
-			// Third fallback: load cart from database by session_id.
-			global $wpdb;
-			$table_name = $wpdb->prefix . 'activetrail_cart_tracking';
-			$table      = esc_sql( $table_name );
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
-			$cart_record = $wpdb->get_row(
-				$wpdb->prepare(
-					"SELECT * FROM {$table} WHERE session_id = %s ORDER BY updated_at DESC LIMIT 1", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name is whitelisted (prefix + literal).
-					$session_id
-				)
-			);
-			if ( $cart_record && ! empty( $cart_record->cart_data ) ) {
-				$cart_data = json_decode( $cart_record->cart_data, true );
-				if ( is_array( $cart_data ) ) {
-					$cart_data = activetrail_wc_sanitize_array( $cart_data );
-				}
-				if ( ! isset( $cart_data['session_id'] ) || empty( $cart_data['session_id'] ) ) {
-					$cart_data['session_id'] = $cart_record->session_id;
-				}
-				if ( ! isset( $cart_data['customer_email'] ) || empty( $cart_data['customer_email'] ) ) {
-					$cart_data['customer_email'] = $cart_record->email;
-				}
-				if ( ! empty( $cart_data['items'] ) && ! empty( $cart_data['customer_email'] ) && strpos( $cart_data['customer_email'], '@cart.placeholder' ) === false ) {
-					$this->log( 'Debounced cart sync using DB fallback for session: ' . $session_id, 'debug' );
-					$result = $this->sync_cart( $cart_data );
-					if ( is_array( $result ) && ! empty( $result['success'] ) ) {
-						$this->update_last_cart_sync_time( $session_id );
-						$this->log( 'Debounced cart sync (DB fallback) successful for session: ' . $session_id, 'info' );
-					} else {
-						$this->log( 'Debounced cart sync (DB fallback) failed for session: ' . $session_id . ' with result: ' . wp_json_encode( $result ), 'error' );
-					}
-					return;
-				}
-			}
-			$this->log( 'Debounced cart sync skipped - no snapshots found for session: ' . $session_id, 'debug' );
+		if ( ! is_array( $cart_data ) || empty( $cart_data['items'] ) ) {
+			$this->log( 'Debounced cart sync skipped - no pending cart for session: ' . $session_id, 'debug' );
 			return;
 		}
-		
-		// Pick the snapshot that matches the timestamp we were scheduled with.
-		// If none provided (backward compatibility), fall back to the latest snapshot.
-		if ( $snapshot_time && isset( $snapshots[ $snapshot_time ] ) ) {
-			$snapshot = $snapshots[ $snapshot_time ];
-		} else {
-			// Backward compatible path: use the most recent snapshot.
-			$latest        = end( $snapshots );
-			$snapshot      = $latest;
-			$snapshot_time = isset( $latest['timestamp'] ) ? (int) $latest['timestamp'] : 0;
-		}
 
-		$cart_data = isset( $snapshot['cart_data'] ) ? $snapshot['cart_data'] : null;
-		
-		if ( empty( $cart_data ) ) {
-			$this->log( 'Debounced cart sync skipped - empty cart data for session: ' . $session_id, 'debug' );
-			return;
-		}
-		
 		// Always require a valid email to sync cart - don't create placeholder contacts.
 		if ( empty( $cart_data['customer_email'] ) || strpos( $cart_data['customer_email'], '@cart.placeholder' ) !== false ) {
 			$this->log( 'Debounced cart sync skipped - valid customer email is required', 'debug' );
 			return;
 		}
-		
-		$this->log( 'Sending debounced cart sync for session: ' . $session_id, 'info' );
-		
-		$result = $this->sync_cart( $cart_data );
-		
-		if ( is_array( $result ) && ! empty( $result['success'] ) ) {
-			$this->update_last_cart_sync_time( $session_id );
-			$this->log( 'Debounced cart sync successful for session: ' . $session_id, 'info' );
-			
-			// Clear this specific snapshot after successful sync.
-			if ( isset( $snapshots[ $snapshot_time ] ) ) {
-				unset( $snapshots[ $snapshot_time ] );
-			}
 
-			if ( $user_id_for_snapshot > 0 ) {
-				if ( empty( $snapshots ) ) {
-					delete_user_meta( $user_id_for_snapshot, '_activetrail_cart_snapshot_' . $session_id );
-				} else {
-					update_user_meta( $user_id_for_snapshot, '_activetrail_cart_snapshot_' . $session_id, $snapshots );
-				}
-			} else {
-				if ( WC()->session ) {
-					if ( empty( $snapshots ) ) {
-						WC()->session->set( 'activetrail_cart_snapshots', null );
-					} else {
-						WC()->session->set( 'activetrail_cart_snapshots', $snapshots );
-					}
-				}
-			}
+		if ( $this->is_cart_already_sent( $session_id, $cart_data ) ) {
+			$this->log( 'Debounced cart sync skipped - cart unchanged since last sync for session: ' . $session_id, 'debug' );
+			return;
+		}
+
+		$this->log( 'Sending debounced cart sync for session: ' . $session_id, 'info' );
+
+		$result = $this->sync_cart( $cart_data );
+
+		if ( is_array( $result ) && ! empty( $result['success'] ) ) {
+			$this->remember_sent_cart( $session_id, $cart_data );
+			$this->log( 'Debounced cart sync successful for session: ' . $session_id, 'info' );
 		} else {
 			$this->log( 'Debounced cart sync failed for session: ' . $session_id . ' with result: ' . wp_json_encode( $result ), 'error' );
 		}
@@ -617,34 +520,7 @@ class ActiveTrail_Cart_Handler {
 			return false;
 		}
 
-		// Calculate current cart hash.
-		$items_signature = array();
-
-		if ( ! empty( $cart_data['items'] ) ) {
-			foreach ( $cart_data['items'] as $item ) {
-				$product_id   = isset( $item['product_id'] ) ? $item['product_id'] : 0;
-				$variation_id = isset( $item['variation_id'] ) ? $item['variation_id'] : 0;
-				$quantity     = isset( $item['quantity'] ) ? $item['quantity'] : 0;
-				$line_total   = isset( $item['line_total'] ) ? $item['line_total'] : 0;
-
-				$items_signature[] = $product_id . ':' . $variation_id . ':' . $quantity . ':' . $line_total;
-			}
-
-			sort( $items_signature );
-		}
-
-		$current_hash = md5(
-			wp_json_encode(
-				array(
-					'items'    => $items_signature,
-					'total'    => isset( $cart_data['cart_total'] ) ? $cart_data['cart_total'] : 0,
-					'count'    => isset( $cart_data['cart_count'] ) ? $cart_data['cart_count'] : 0,
-					'subtotal' => isset( $cart_data['cart_subtotal'] ) ? $cart_data['cart_subtotal'] : 0,
-					'tax'      => isset( $cart_data['cart_tax'] ) ? $cart_data['cart_tax'] : 0,
-					'email'    => isset( $cart_data['customer_email'] ) ? $cart_data['customer_email'] : '', // Include email in hash to allow updates when email changes.
-				)
-			)
-		);
+		$current_hash = $this->get_cart_signature( $cart_data );
 
 		// Get last hash from session (not transient - this ensures it's cleared when session ends).
 		$last_hash = WC()->session->get( 'activetrail_cart_last_hash' );
@@ -665,6 +541,42 @@ class ActiveTrail_Cart_Handler {
 
 		// Allow update if cart changed or enough time passed (even if hash is same, for periodic sync within session).
 		return false;
+	}
+
+	/**
+	 * Signature of the cart content that matters to ActiveTrail (items, quantities, totals, email).
+	 *
+	 * @param array $cart_data Cart snapshot data.
+	 * @return string
+	 */
+	private function get_cart_signature( $cart_data ) {
+		$items_signature = array();
+
+		if ( ! empty( $cart_data['items'] ) ) {
+			foreach ( $cart_data['items'] as $item ) {
+				$product_id   = isset( $item['product_id'] ) ? $item['product_id'] : 0;
+				$variation_id = isset( $item['variation_id'] ) ? $item['variation_id'] : 0;
+				$quantity     = isset( $item['quantity'] ) ? $item['quantity'] : 0;
+				$line_total   = isset( $item['line_total'] ) ? $item['line_total'] : 0;
+
+				$items_signature[] = $product_id . ':' . $variation_id . ':' . $quantity . ':' . $line_total;
+			}
+
+			sort( $items_signature );
+		}
+
+		return md5(
+			wp_json_encode(
+				array(
+					'items'    => $items_signature,
+					'total'    => isset( $cart_data['cart_total'] ) ? $cart_data['cart_total'] : 0,
+					'count'    => isset( $cart_data['cart_count'] ) ? $cart_data['cart_count'] : 0,
+					'subtotal' => isset( $cart_data['cart_subtotal'] ) ? $cart_data['cart_subtotal'] : 0,
+					'tax'      => isset( $cart_data['cart_tax'] ) ? $cart_data['cart_tax'] : 0,
+					'email'    => isset( $cart_data['customer_email'] ) ? $cart_data['customer_email'] : '', // Include email in hash to allow updates when email changes.
+				)
+			)
+		);
 	}
 
 	/**
