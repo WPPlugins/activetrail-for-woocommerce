@@ -69,6 +69,25 @@ class ActiveTrail_Historical_Sync_Handler
     private $contact_page_size = 500;
 
     /**
+     * Option row used as a cross-process lock so a batch never runs twice at once
+     * (WP-Cron and the admin progress poll can both try to run it).
+     */
+    const BATCH_LOCK_OPTION = 'activetrail_historical_batch_lock';
+
+    /**
+     * Seconds after which a held batch lock is treated as abandoned (a crashed
+     * or timed-out request must not block the sync forever).
+     */
+    const BATCH_LOCK_TTL = 300;
+
+    /**
+     * Seconds without batch activity before the admin progress poll stops waiting
+     * for WP-Cron and runs the next batch itself. Batches are scheduled 5-10s apart,
+     * so a working cron never gets near this.
+     */
+    const CRON_STALL_SECONDS = 20;
+
+    /**
      * Master list of marketing meta keys from various email marketing plugins
      * Used to detect historical opt-in consent from other plugins
      *
@@ -1434,6 +1453,9 @@ class ActiveTrail_Historical_Sync_Handler
             'status' => 'running',
             'sync_phase' => 'contacts', // Start with contacts phase
             'started_at' => current_time('mysql'),
+            // Unix time of the last batch (or the start). The admin progress poll uses
+            // it to detect a stalled WP-Cron and run the batch itself.
+            'last_activity' => time(),
             'total_contacts' => $total_contacts,
             'total_orders' => $total_orders,
             'processed_contacts' => 0,
@@ -1500,12 +1522,22 @@ class ActiveTrail_Historical_Sync_Handler
      */
     public function process_historical_sync_batch($batch_number)
     {
+        // Only one batch may run at a time. Whoever holds the lock schedules the
+        // continuation, so a caller that loses the race can simply return.
+        if (!$this->acquire_batch_lock()) {
+            $this->log('Another historical sync batch is already running, skipping', array('batch' => $batch_number), 'debug');
+            return;
+        }
+
         // Switch to plugin's language setting for translations.
         $locale_switched = $this->switch_to_plugin_language();
-        
+
         try {
             $this->log('process_historical_sync_batch() called for batch: ' . $batch_number, array(), 'debug');
-            $sync_status = get_option('activetrail_historical_sync_status', array());
+            // Read from the database, not the request's option cache: another process
+            // may have advanced the cursor since this request loaded its options, and
+            // a stale cursor would re-send the same page.
+            $sync_status = $this->get_fresh_sync_status();
 
             // Check if sync was cancelled.
             if (!isset($sync_status['status']) || $sync_status['status'] !== 'running') {
@@ -1985,6 +2017,7 @@ class ActiveTrail_Historical_Sync_Handler
         
         $sync_status['current_batch'] = $batch_number + 1;
         $sync_status['last_batch_at'] = current_time('mysql');
+        $sync_status['last_activity'] = time();
 
         // Add errors (keep only last 50 errors to avoid memory issues).
         $sync_status['errors'] = array_merge($sync_status['errors'], $batch_errors);
@@ -2040,7 +2073,109 @@ class ActiveTrail_Historical_Sync_Handler
             if ($locale_switched) {
                 $this->restore_plugin_language();
             }
+            $this->release_batch_lock();
         }
+    }
+
+    /**
+     * Read the sync status straight from the database, bypassing the option cache.
+     *
+     * @return array
+     */
+    private function get_fresh_sync_status()
+    {
+        global $wpdb;
+
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Must bypass the option cache to see other processes' writes.
+        $raw = $wpdb->get_var($wpdb->prepare("SELECT option_value FROM {$wpdb->options} WHERE option_name = %s LIMIT 1", 'activetrail_historical_sync_status'));
+        if (null === $raw) {
+            return array();
+        }
+
+        $value = maybe_unserialize($raw);
+        return is_array($value) ? $value : array();
+    }
+
+    /**
+     * Take the batch lock. Uses INSERT IGNORE (as WP_Upgrader::create_lock does) so
+     * two processes can never both succeed.
+     *
+     * @return bool True if this process now holds the lock.
+     */
+    private function acquire_batch_lock()
+    {
+        global $wpdb;
+
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic lock row, cannot go through the option API.
+        $inserted = $wpdb->query($wpdb->prepare("INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", self::BATCH_LOCK_OPTION, (string) time()));
+        if ($inserted) {
+            return true;
+        }
+
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Read the lock row directly, the option cache may not know about it.
+        $locked_at = (int) $wpdb->get_var($wpdb->prepare("SELECT option_value FROM {$wpdb->options} WHERE option_name = %s LIMIT 1", self::BATCH_LOCK_OPTION));
+        if ($locked_at && (time() - $locked_at) < self::BATCH_LOCK_TTL) {
+            return false;
+        }
+
+        // Abandoned lock (crashed or timed-out request): clear it and try once more.
+        $this->log('Clearing abandoned historical sync batch lock', array('locked_at' => $locked_at), 'warning');
+        $this->release_batch_lock();
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic lock row, cannot go through the option API.
+        return (bool) $wpdb->query($wpdb->prepare("INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", self::BATCH_LOCK_OPTION, (string) time()));
+    }
+
+    /**
+     * Release the batch lock.
+     */
+    private function release_batch_lock()
+    {
+        global $wpdb;
+
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Lock row is written directly, delete it the same way.
+        $wpdb->delete($wpdb->options, array('option_name' => self::BATCH_LOCK_OPTION));
+        wp_cache_delete(self::BATCH_LOCK_OPTION, 'options');
+    }
+
+    /**
+     * Fallback for hosts where WP-Cron does not run (DISABLE_WP_CRON without a
+     * system cron, loopback requests blocked, no traffic). Called from the admin
+     * progress poll: if a running sync has made no progress for CRON_STALL_SECONDS,
+     * run the next batch in this request instead of waiting for cron.
+     *
+     * @return bool True if a batch was run here.
+     */
+    private function maybe_run_stalled_batch()
+    {
+        $sync_status = $this->get_fresh_sync_status();
+        if (!isset($sync_status['status']) || 'running' !== $sync_status['status']) {
+            return false;
+        }
+
+        // Syncs started before this field existed have no timestamp: treat as stalled.
+        $last_activity = isset($sync_status['last_activity']) ? (int) $sync_status['last_activity'] : 0;
+        if ((time() - $last_activity) < self::CRON_STALL_SECONDS) {
+            return false;
+        }
+
+        $batch_number = isset($sync_status['current_batch']) ? (int) $sync_status['current_batch'] : 0;
+        $this->log('WP-Cron has not run the historical sync batch, running it from the progress request', array(
+            'batch' => $batch_number,
+            'seconds_idle' => time() - $last_activity
+        ), 'warning');
+
+        // Drop the pending cron event so cron can't pick up the same batch later;
+        // the batch we run schedules its own continuation.
+        wp_clear_scheduled_hook('activetrail_process_historical_sync_batch', array($batch_number));
+
+        if (function_exists('set_time_limit')) {
+            // phpcs:ignore Squiz.PHP.DiscouragedFunctions.Discouraged -- A batch makes up to 50 API calls; the default 30s limit is too tight on slow hosts.
+            @set_time_limit(300);
+        }
+        ignore_user_abort(true);
+
+        $this->process_historical_sync_batch($batch_number);
+        return true;
     }
 
     /**
@@ -2270,7 +2405,7 @@ class ActiveTrail_Historical_Sync_Handler
                 // Add cron status to response.
                 if ($cron_disabled) {
                     $result['cron_disabled'] = true;
-                    $result['message'] .= ' ' . esc_html__('Note: WordPress cron is disabled, using alternative processing method.', 'activetrail-for-woocommerce');
+                    $result['message'] .= ' ' . esc_html__('Note: WordPress cron is disabled on this site. Keep this page open until the sync finishes.', 'activetrail-for-woocommerce');
                 }
                 wp_send_json_success($result);
             } else {
@@ -2320,6 +2455,9 @@ class ActiveTrail_Historical_Sync_Handler
         }
 
         try {
+            // If WP-Cron isn't running batches on this host, run one here so the
+            // sync still moves while the admin keeps the sync screen open.
+            $this->maybe_run_stalled_batch();
             $progress = $this->get_sync_progress();
             wp_send_json_success($progress);
         } catch (Exception $e) {

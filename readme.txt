@@ -6,7 +6,7 @@ Tags: activetrail ,ActiveTrail, ActiveTrail for WooCommerce, ActiveTrail WooComm
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.2.9
+Stable tag: 1.2.10
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -163,6 +163,11 @@ Relevant policies:
 
 == Changelog ==
 
+
+= 1.2.10 =
+* Fix: Historical sync no longer stalls on sites where WordPress cron does not run (DISABLE_WP_CRON without a server cron job, loopback requests blocked by a firewall or security plugin, or very low traffic). Previously every batch depended on WP-Cron, so on such sites the sync stayed at 0% and sent nothing to ActiveTrail. Now, while the historical sync screen is open, the plugin runs the next batch itself whenever cron has not picked it up within 20 seconds.
+* Fix: Historical sync batches can no longer run twice at the same time (for example cron and the sync screen together), which prevents duplicate contacts or orders being sent.
+* Fix: Replaced the misleading "using alternative processing method" notice shown when WordPress cron is disabled with an accurate message asking to keep the sync page open until it finishes.
 
 = 1.2.9 =
 * Fix: Cart updates are now truly debounced. Previously every cart change (e.g. clicking +/- on a quantity several times) queued its own sync, and all of them were sent to ActiveTrail within milliseconds of each other, each with an intermediate cart state. Now a burst of changes results in a single Cart sync with the final cart, sent 10 seconds after the last change, and a cart identical to the one already sent is not sent again.
