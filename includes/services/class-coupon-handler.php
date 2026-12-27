@@ -1821,17 +1821,6 @@ class ActiveTrail_Coupon_Handler {
 			}
 		}
 
-		// Track event using the Event Handler if available.
-		if ( class_exists( 'ActiveTrail_Plugin' ) ) {
-			$plugin = ActiveTrail_Plugin::get_instance();
-			if ( $plugin && method_exists( $plugin, 'get_event_handler' ) ) {
-				$event_handler = $plugin->get_event_handler();
-				if ( $event_handler ) {
-					$event_handler->track_event( 'coupon_' . $event, $event_data, $event_data['discount_amount'] );
-				}
-			}
-		}
-
 		// Send to ActiveTrail if API is configured.
 		if ( ! empty( $this->settings['api_key'] ) ) {
 			$this->send_coupon_event( $event_data );

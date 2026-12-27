@@ -6,7 +6,7 @@ Tags: activetrail ,ActiveTrail, ActiveTrail for WooCommerce, ActiveTrail WooComm
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.2.10
+Stable tag: 1.2.11
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -163,6 +163,12 @@ Relevant policies:
 
 == Changelog ==
 
+
+= 1.2.11 =
+* Performance: Removed an unused event-tracking log. Since 1.0.0 the plugin stored every product view, cart change and checkout step in its own database table (`wp_activetrail_events`). These records were never sent to ActiveTrail and were never deleted, so on busy stores the table could grow to several gigabytes. Contact, product, order, abandoned-cart and consent synchronization never used it and are unchanged.
+* Performance: The leftover table and its scheduled jobs are removed automatically once after updating, as a background task (via WordPress cron or the next admin page load) rather than as part of loading store pages. If the database user is not allowed to remove tables, the reason is recorded in WooCommerce > Status > Logs.
+* Performance: Storefront pages no longer load the event-tracking script or send its background requests (about 8 extra requests to admin-ajax.php per shopper journey), and no longer run a database table check on every page load.
+* Fix: Add-to-cart and purchase no longer leave orphaned scheduled jobs in WordPress cron.
 
 = 1.2.10 =
 * Fix: Historical sync no longer stalls on sites where WordPress cron does not run (DISABLE_WP_CRON without a server cron job, loopback requests blocked by a firewall or security plugin, or very low traffic). Previously every batch depended on WP-Cron, so on such sites the sync stayed at 0% and sent nothing to ActiveTrail. Now, while the historical sync screen is open, the plugin runs the next batch itself whenever cron has not picked it up within 20 seconds.

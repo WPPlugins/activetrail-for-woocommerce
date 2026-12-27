@@ -3,7 +3,7 @@
  * Plugin Name: ActiveTrail for WooCommerce
  * Plugin URI: https://wordpress.org/plugins/activetrail-for-woocommerce/
  * Description: Integrate WooCommerce store with ActiveTrail API for marketing automation, customer sync, and dynamic coupons.
- * Version: 1.2.10
+ * Version: 1.2.11
  * Author: ActiveTrail
  * Author URI: https://www.activetrail.com
  * Text Domain: activetrail-for-woocommerce
@@ -26,7 +26,7 @@ if (!defined('ABSPATH')) {
 }
 
 // Define plugin constants.
-define('ACTIVETRAIL_WC_VERSION', '1.2.10');
+define('ACTIVETRAIL_WC_VERSION', '1.2.11');
 define('ACTIVETRAIL_WC_PLUGIN_FILE', __FILE__);
 define('ACTIVETRAIL_WC_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('ACTIVETRAIL_WC_PLUGIN_URL', plugin_dir_url(__FILE__));
@@ -1947,6 +1947,12 @@ function activetrail_wc_maybe_update_tables() {
         return;
     }
 
+    // Coming from a version that still created the legacy events table (including a rollback
+    // after 1.2.11 was installed): re-arm the one-time cleanup so that table is removed again.
+    if ( $installed_version && version_compare( $installed_version, '1.2.11', '<' ) ) {
+        delete_option( 'activetrail_wc_legacy_events_cleanup' );
+    }
+
     // (Re)create/upgrade tables – dbDelta יוסיף רק מה שחסר.
     activetrail_wc_create_tables();
 
@@ -1994,6 +2000,247 @@ function activetrail_wc_migrate_cart_debounce_v3() {
 }
 add_action( 'plugins_loaded', 'activetrail_wc_migrate_cart_debounce_v3', 22 );
 
+/*
+ * One-time removal of the obsolete event-tracking storage (1.2.11).
+ *
+ * Up to 1.2.10 the plugin wrote every product view, cart change and checkout step into
+ * {prefix}activetrail_events. Nothing read those rows and nothing sent them to ActiveTrail,
+ * and nothing deleted them, so on busy stores the table grew to several GB. 1.2.11 removes
+ * the tracker; this drops the leftover table and its cron hooks, once per site.
+ *
+ * - Never runs on a storefront request: only from wp-admin (an admin's page load) or from a
+ *   single WP-Cron event. Storefront requests only read one autoloaded option.
+ * - DROP TABLE is a metadata operation: no row-by-row delete, nothing loaded into PHP, and
+ *   with file-per-table InnoDB (the MySQL/MariaDB default) the disk space is freed at once.
+ * - Idempotent: DROP TABLE IF EXISTS, then "done" is saved only after the table is confirmed gone.
+ *   A failure (e.g. no DROP privilege) is logged to WooCommerce > Status > Logs and retried
+ *   with backoff, at most ACTIVETRAIL_WC_LEGACY_EVENTS_MAX_ATTEMPTS times.
+ * - Uses $wpdb->prefix, so custom prefixes and each Multisite sub-site are handled separately.
+ */
+define( 'ACTIVETRAIL_WC_LEGACY_EVENTS_OPTION', 'activetrail_wc_legacy_events_cleanup' );
+define( 'ACTIVETRAIL_WC_LEGACY_EVENTS_HOOK', 'activetrail_wc_cleanup_legacy_events' );
+define( 'ACTIVETRAIL_WC_LEGACY_EVENTS_MAX_ATTEMPTS', 5 );
+// Seconds to wait for a metadata lock on the old table before giving up and retrying later.
+define( 'ACTIVETRAIL_WC_LEGACY_EVENTS_LOCK_WAIT', 10 );
+// Only one cleanup run at a time (admin page load and cron may overlap); stale after 5 minutes.
+define( 'ACTIVETRAIL_WC_LEGACY_EVENTS_RUN_LOCK', 'activetrail_wc_legacy_events_cleanup_lock' );
+define( 'ACTIVETRAIL_WC_LEGACY_EVENTS_RUN_LOCK_TTL', 300 );
+
+/**
+ * Whether the legacy events cleanup still has to run now.
+ *
+ * @return bool
+ */
+function activetrail_wc_legacy_events_cleanup_due() {
+    $state = get_option( ACTIVETRAIL_WC_LEGACY_EVENTS_OPTION );
+
+    if ( 'done' === $state ) {
+        return false;
+    }
+    if ( is_array( $state ) ) {
+        if ( ! empty( $state['gave_up'] ) ) {
+            return false;
+        }
+        if ( ! empty( $state['next_attempt'] ) && time() < (int) $state['next_attempt'] ) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * Write a cleanup message to the WooCommerce log (WooCommerce > Status > Logs).
+ *
+ * @param string $level   PSR-3 level.
+ * @param string $message Message.
+ */
+function activetrail_wc_log_legacy_events_cleanup( $level, $message ) {
+    if ( function_exists( 'wc_get_logger' ) ) {
+        wc_get_logger()->log( $level, $message, array( 'source' => 'activetrail-for-woocommerce' ) );
+    }
+}
+
+/**
+ * Drop {prefix}activetrail_events if it exists.
+ *
+ * @return true|string True when the table no longer exists, otherwise the database error.
+ */
+function activetrail_wc_drop_legacy_events_table() {
+    global $wpdb;
+
+    $table = $wpdb->prefix . 'activetrail_events';
+    $like  = $wpdb->esc_like( $table );
+
+    // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- One-time schema cleanup.
+    $exists = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $like ) );
+    if ( null === $exists ) {
+        return '' === $wpdb->last_error ? true : $wpdb->last_error;
+    }
+
+    // Keep a lock wait (e.g. a long query still running on the old table) from hanging this request.
+    // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
+    $previous_wait = $wpdb->get_var( 'SELECT @@SESSION.lock_wait_timeout' );
+    // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
+    $wpdb->query( $wpdb->prepare( 'SET SESSION lock_wait_timeout = %d', ACTIVETRAIL_WC_LEGACY_EVENTS_LOCK_WAIT ) );
+
+    $suppress = $wpdb->suppress_errors( true );
+    // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.DirectDatabaseQuery.SchemaChange,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Table name is built from $wpdb->prefix.
+    $wpdb->query( "DROP TABLE IF EXISTS `{$table}`" );
+    $error = $wpdb->last_error;
+    $wpdb->suppress_errors( $suppress );
+
+    if ( is_numeric( $previous_wait ) ) {
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
+        $wpdb->query( $wpdb->prepare( 'SET SESSION lock_wait_timeout = %d', (int) $previous_wait ) );
+    }
+
+    // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
+    $still_exists = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $like ) );
+    if ( null === $still_exists && '' === $wpdb->last_error ) {
+        return true;
+    }
+    return '' !== $error ? $error : 'Table still exists after DROP TABLE.';
+}
+
+/**
+ * Take the cleanup run lock (atomic INSERT IGNORE into wp_options, like WP_Upgrader::create_lock()).
+ *
+ * @return bool True when this request owns the lock.
+ */
+function activetrail_wc_acquire_legacy_events_lock() {
+    global $wpdb;
+
+    for ( $try = 0; $try < 2; $try++ ) {
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic lock; the options API cannot do INSERT IGNORE.
+        $inserted = $wpdb->query(
+            $wpdb->prepare(
+                "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')",
+                ACTIVETRAIL_WC_LEGACY_EVENTS_RUN_LOCK,
+                time()
+            )
+        );
+        if ( $inserted ) {
+            return true;
+        }
+
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Read the lock without the options cache.
+        $locked_at = (int) $wpdb->get_var(
+            $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", ACTIVETRAIL_WC_LEGACY_EVENTS_RUN_LOCK )
+        );
+        if ( $locked_at && ( time() - $locked_at ) < ACTIVETRAIL_WC_LEGACY_EVENTS_RUN_LOCK_TTL ) {
+            return false;
+        }
+        // Stale lock (the run that held it died): clear it and try once more.
+        activetrail_wc_release_legacy_events_lock();
+    }
+    return false;
+}
+
+/**
+ * Release the cleanup run lock.
+ */
+function activetrail_wc_release_legacy_events_lock() {
+    global $wpdb;
+    // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Paired with the INSERT IGNORE lock above.
+    $wpdb->delete( $wpdb->options, array( 'option_name' => ACTIVETRAIL_WC_LEGACY_EVENTS_RUN_LOCK ) );
+    wp_cache_delete( ACTIVETRAIL_WC_LEGACY_EVENTS_RUN_LOCK, 'options' );
+}
+
+/**
+ * Remove the legacy event table and cron hooks. Safe to call repeatedly.
+ */
+function activetrail_wc_cleanup_legacy_events() {
+    if ( ! activetrail_wc_legacy_events_cleanup_due() ) {
+        return;
+    }
+    if ( ! activetrail_wc_acquire_legacy_events_lock() ) {
+        return;
+    }
+
+    try {
+        activetrail_wc_run_legacy_events_cleanup();
+    } finally {
+        activetrail_wc_release_legacy_events_lock();
+    }
+}
+add_action( ACTIVETRAIL_WC_LEGACY_EVENTS_HOOK, 'activetrail_wc_cleanup_legacy_events' );
+
+/**
+ * One cleanup attempt. Call only through activetrail_wc_cleanup_legacy_events() (holds the lock).
+ */
+function activetrail_wc_run_legacy_events_cleanup() {
+    // Re-check under the lock: another run may have just finished.
+    wp_cache_delete( 'alloptions', 'options' );
+    wp_cache_delete( ACTIVETRAIL_WC_LEGACY_EVENTS_OPTION, 'options' );
+    if ( ! activetrail_wc_legacy_events_cleanup_due() ) {
+        return;
+    }
+
+    // Record the attempt before the DROP, so a request killed mid-way still counts and backs off.
+    $state    = get_option( ACTIVETRAIL_WC_LEGACY_EVENTS_OPTION );
+    $attempts = ( is_array( $state ) && isset( $state['attempts'] ) ? (int) $state['attempts'] : 0 ) + 1;
+    $gave_up  = $attempts >= ACTIVETRAIL_WC_LEGACY_EVENTS_MAX_ATTEMPTS;
+    // Retry after 1h, 4h, 16h, then daily.
+    $delay = (int) min( DAY_IN_SECONDS, HOUR_IN_SECONDS * pow( 4, $attempts - 1 ) );
+    $state = array(
+        'attempts'     => $attempts,
+        'last_attempt' => time(),
+        'next_attempt' => time() + $delay,
+        'gave_up'      => $gave_up,
+        'last_error'   => 'Interrupted before completion.',
+    );
+    update_option( ACTIVETRAIL_WC_LEGACY_EVENTS_OPTION, $state, true );
+
+    // These hooks were scheduled with per-event arguments, which wp_clear_scheduled_hook() misses.
+    wp_unschedule_hook( 'activetrail_process_event_queue' );
+    wp_unschedule_hook( 'activetrail_process_single_event' );
+
+    $result = activetrail_wc_drop_legacy_events_table();
+
+    if ( true === $result ) {
+        update_option( ACTIVETRAIL_WC_LEGACY_EVENTS_OPTION, 'done', true );
+        wp_clear_scheduled_hook( ACTIVETRAIL_WC_LEGACY_EVENTS_HOOK );
+        activetrail_wc_log_legacy_events_cleanup( 'info', 'Removed the obsolete activetrail_events table and its scheduled jobs (no longer used since 1.2.11).' );
+        return;
+    }
+
+    $state['last_error'] = substr( (string) $result, 0, 500 );
+    update_option( ACTIVETRAIL_WC_LEGACY_EVENTS_OPTION, $state, true );
+
+    global $wpdb;
+    $message = sprintf(
+        'Could not remove the obsolete table %1$s (attempt %2$d of %3$d): %4$s. The table is no longer used and can be dropped safely.',
+        $wpdb->prefix . 'activetrail_events',
+        $attempts,
+        ACTIVETRAIL_WC_LEGACY_EVENTS_MAX_ATTEMPTS,
+        $result
+    );
+    activetrail_wc_log_legacy_events_cleanup( $gave_up ? 'error' : 'warning', $message . ( $gave_up ? ' No more automatic attempts will be made.' : '' ) );
+}
+
+/**
+ * Storefront side: only queue the cleanup as a background WP-Cron event.
+ * After the cleanup is done this is a single read of an autoloaded option.
+ */
+function activetrail_wc_maybe_schedule_legacy_events_cleanup() {
+    if ( activetrail_wc_legacy_events_cleanup_due() && ! wp_next_scheduled( ACTIVETRAIL_WC_LEGACY_EVENTS_HOOK ) ) {
+        wp_schedule_single_event( time(), ACTIVETRAIL_WC_LEGACY_EVENTS_HOOK );
+    }
+}
+add_action( 'init', 'activetrail_wc_maybe_schedule_legacy_events_cleanup', 30 );
+
+/**
+ * Admin side: run the cleanup directly on an administrator's page load, so it also completes
+ * on sites where WP-Cron is disabled.
+ */
+function activetrail_wc_maybe_cleanup_legacy_events_in_admin() {
+    if ( wp_doing_ajax() || ! ( current_user_can( 'manage_woocommerce' ) || current_user_can( 'activate_plugins' ) ) ) {
+        return;
+    }
+    activetrail_wc_cleanup_legacy_events();
+}
+add_action( 'admin_init', 'activetrail_wc_maybe_cleanup_legacy_events_in_admin' );
+
 /**
  * Schedule plugin cron events
  * 
@@ -2004,11 +2251,6 @@ function activetrail_wc_schedule_events() {
     // Schedule abandoned cart sync if not already scheduled.
     if (!wp_next_scheduled('activetrail_sync_abandoned_carts')) {
         wp_schedule_event(time(), 'every_minute', 'activetrail_sync_abandoned_carts');
-    }
-    
-    // Schedule event queue processing if not already scheduled.
-    if (!wp_next_scheduled('activetrail_process_event_queue')) {
-        wp_schedule_event(time(), 'every_five_minutes', 'activetrail_process_event_queue');
     }
     
     // Schedule expired coupons cleanup if not already scheduled.
@@ -2081,7 +2323,9 @@ function activetrail_wc_deactivate() {
 
     // Clear all scheduled events.
     wp_clear_scheduled_hook('activetrail_sync_abandoned_carts');
-    wp_clear_scheduled_hook('activetrail_process_event_queue');
+    wp_unschedule_hook('activetrail_process_event_queue');
+    wp_unschedule_hook('activetrail_process_single_event');
+    wp_clear_scheduled_hook(ACTIVETRAIL_WC_LEGACY_EVENTS_HOOK);
     wp_clear_scheduled_hook('activetrail_clean_expired_coupons');
     wp_clear_scheduled_hook('activetrail_debounced_cart_sync');
 
@@ -2155,35 +2399,8 @@ function activetrail_wc_create_tables() {
         KEY abandonment_sent (abandonment_sent)
     ) $charset_collate;";
 
-    // Events tracking table.
-    $events_table = $wpdb->prefix . 'activetrail_events';
-    $events_sql = "CREATE TABLE $events_table (
-        id bigint(20) NOT NULL AUTO_INCREMENT,
-        event_type varchar(50) NOT NULL,
-        customer_email varchar(100) DEFAULT NULL,
-        customer_id bigint(20) DEFAULT NULL,
-        session_id varchar(255) DEFAULT NULL,
-        product_id bigint(20) DEFAULT NULL,
-        order_id bigint(20) DEFAULT NULL,
-        event_data longtext DEFAULT NULL,
-        event_value decimal(10,2) DEFAULT NULL,
-        currency varchar(3) DEFAULT NULL,
-        created_at datetime DEFAULT CURRENT_TIMESTAMP,
-        synced tinyint(1) DEFAULT 0,
-        sync_attempts int(11) DEFAULT 0,
-        last_sync_attempt datetime DEFAULT NULL,
-        PRIMARY KEY (id),
-        KEY event_type (event_type),
-        KEY customer_email (customer_email),
-        KEY customer_id (customer_id),
-        KEY product_id (product_id),
-        KEY synced (synced),
-        KEY created_at (created_at)
-    ) $charset_collate;";
-
     require_once(ABSPATH . 'wp-admin/includes/upgrade.php');
     dbDelta($cart_sql);
-    dbDelta($events_sql);
 }
 
 // Register activation and deactivation hooks.

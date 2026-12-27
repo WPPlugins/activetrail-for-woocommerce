@@ -50,6 +50,8 @@ function activetrail_wc_uninstall() {
 		'activetrail_feed_title',
 		'activetrail_feed_description',
 		'activetrail_debug_mode',
+		'activetrail_wc_legacy_events_cleanup',
+		'activetrail_wc_legacy_events_cleanup_lock',
 	);
 
 	foreach ( $wc_options as $option ) {
@@ -69,9 +71,18 @@ function activetrail_wc_uninstall() {
     // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.DirectDatabaseQuery.SchemaChange,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Direct query needed for uninstall, table name is safe (built from $wpdb->prefix)
 	$wpdb->query( "DROP TABLE IF EXISTS {$table_name}" );
 
+	// Drop the obsolete event-tracking table left by versions up to 1.2.10.
+	$table_name = $wpdb->prefix . 'activetrail_events';
+    // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.DirectDatabaseQuery.SchemaChange,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,PluginCheck.Security.DirectDB.UnescapedDBParameter -- Direct query needed for uninstall, table name is safe (built from $wpdb->prefix)
+	$wpdb->query( "DROP TABLE IF EXISTS {$table_name}" );
+
 	// Clear scheduled events
 	wp_clear_scheduled_hook( 'activetrail_sync_abandoned_carts' );
 	wp_clear_scheduled_hook( 'activetrail_clean_expired_coupons' );
+	wp_clear_scheduled_hook( 'activetrail_wc_cleanup_legacy_events' );
+	// Legacy event-tracking hooks were scheduled with arguments; wp_unschedule_hook() removes every instance.
+	wp_unschedule_hook( 'activetrail_process_event_queue' );
+	wp_unschedule_hook( 'activetrail_process_single_event' );
 
 	// Remove transients
     // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Direct query needed for uninstall cleanup

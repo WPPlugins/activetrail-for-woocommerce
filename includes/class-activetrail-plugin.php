@@ -61,13 +61,6 @@ class ActiveTrail_Plugin {
 	private $coupon_handler;
 
 	/**
-	 * Event Handler instance
-	 *
-	 * @var ActiveTrail_Event_Handler
-	 */
-	private $event_handler;
-
-	/**
 	 * User Registration Handler instance
 	 *
 	 * @var ActiveTrail_User_Registration_Handler
@@ -117,7 +110,6 @@ class ActiveTrail_Plugin {
 		require_once ACTIVETRAIL_WC_PLUGIN_DIR . 'includes/services/class-order-handler.php';
 		require_once ACTIVETRAIL_WC_PLUGIN_DIR . 'includes/services/class-cart-handler.php';
 		require_once ACTIVETRAIL_WC_PLUGIN_DIR . 'includes/services/class-coupon-handler.php';
-		require_once ACTIVETRAIL_WC_PLUGIN_DIR . 'includes/services/class-event-handler.php';
 		require_once ACTIVETRAIL_WC_PLUGIN_DIR . 'includes/services/class-user-registration-handler.php';
 		require_once ACTIVETRAIL_WC_PLUGIN_DIR . 'includes/services/class-catalog-handler.php';
 		require_once ACTIVETRAIL_WC_PLUGIN_DIR . 'includes/services/class-historical-sync-handler.php';
@@ -183,7 +175,6 @@ class ActiveTrail_Plugin {
 		$this->order_handler  = new ActiveTrail_Order_Handler( $this->api_client, $this->settings );
 		$this->cart_handler   = new ActiveTrail_Cart_Handler( $this->api_client, $this->settings );
 		$this->coupon_handler = new ActiveTrail_Coupon_Handler( $this->api_client, $this->settings );
-		$this->event_handler  = new ActiveTrail_Event_Handler( $this->api_client, $this->settings );
 
 		// Initialize user registration handler.
 		$this->user_registration_handler = new ActiveTrail_User_Registration_Handler( $this->api_client, $this->settings );
@@ -740,15 +731,6 @@ class ActiveTrail_Plugin {
 	 */
 	public function get_coupon_handler() {
 		return $this->coupon_handler;
-	}
-
-	/**
-	 * Get event handler instance
-	 *
-	 * @return ActiveTrail_Event_Handler
-	 */
-	public function get_event_handler() {
-		return $this->event_handler;
 	}
 
 	/**
